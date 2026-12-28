@@ -25,6 +25,8 @@ import {
 } from 'playwright'
 import { findChromium } from '../scripts/find-chromium'
 import type { BudgetItemView, BudgetWorkspace } from '../src/shared/phase3'
+import type { AccountsWorkspace, GoalsWorkspace, HouseholdSummaryView } from '../src/shared/phase4'
+import { formatRupiah, formatRupiahSigned } from '../src/shared/format'
 
 const repo = path.resolve(import.meta.dir, '..')
 const screenshotsDir = path.join(repo, 'test-results', 'phase-2')
@@ -290,7 +292,7 @@ describe('Worker API and public SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(3)
+    expect(body.phase).toBe(4)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)
@@ -567,15 +569,17 @@ describe('Owner onboarding and real household summary', () => {
       await waitForText(page.locator('.main h1'), 'Desember 2026')
       await waitForText(page.locator('.topbar-sub'), 'Keluarga Pratama · Zona waktu: Asia/Jakarta')
 
+      await page.locator('[data-testid="summary-completeness-banner"]').waitFor()
       const kpis = page.locator('.cols-4 .kpi')
       expect(await kpis.count()).toBe(4)
-      expect(await kpis.nth(0).locator('.val').textContent()).toBe('Rp14.000.000')
-      expect(await kpis.nth(0).locator('.sub').textContent()).toBe('2 rekening aktif')
-      expect(await kpis.nth(1).locator('.val').textContent()).toBe('Rp4.000.000')
-      expect(await kpis.nth(1).locator('.sub').textContent()).toContain('3 pos')
-      expect(await kpis.nth(2).locator('.val').textContent()).toBe('Rp5.000.000')
-      expect(await kpis.nth(2).locator('.sub').textContent()).toBe('1 tujuan aktif')
-      expect(await kpis.nth(3).locator('.val').textContent()).toBe('1 / 2')
+      // Phase 4 KPI grid: initial plan, active budget, reported realization, remaining.
+      expect(await kpis.nth(0).locator('.val').textContent()).toBe('Rp2.000.000')
+      expect(await kpis.nth(0).locator('.sub').textContent()).toContain('Budget konsumsi disepakati')
+      expect(await kpis.nth(1).locator('.val').textContent()).toBe('Rp2.000.000')
+      expect(await kpis.nth(1).locator('.sub').textContent()).toContain('Setoran tujuan Rp2.000.000')
+      expect(await kpis.nth(2).locator('.val').textContent()).toBe('Rp0')
+      expect(await kpis.nth(2).locator('.sub').textContent()).toContain('Belum lengkap')
+      expect(await kpis.nth(3).locator('.val').textContent()).toBe('+Rp2.000.000')
 
       expect(await page.locator('[data-testid="summary-budget-item"]').count()).toBe(3)
       const budgetText = await page.locator('[data-testid="summary-budget-item"]').allTextContents()
@@ -690,7 +694,7 @@ describe('Partner invitation, shared workspace and member management', () => {
       await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
       await waitForText(page.locator('.main h1'), 'Ringkasan Keluarga')
       await waitForText(page.locator('.topbar-sub'), 'Keluarga Pratama · Zona waktu: Asia/Jakarta')
-      expect(await page.locator('.cols-4 .kpi').nth(3).locator('.val').textContent()).toBe('2 / 2')
+      expect(await page.locator('.cols-4 .kpi').nth(3).locator('.val').textContent()).toBe('+Rp2.000.000')
       const memberRows = page.locator('[data-testid="summary-member-row"]')
       expect(await memberRows.count()).toBe(2)
       const membersText = (await memberRows.allTextContents()).join(' | ')
@@ -699,7 +703,7 @@ describe('Partner invitation, shared workspace and member management', () => {
       expect(membersText).toContain('Dimas Pratama')
       expect(membersText).toContain('partner@example.test')
       expect(await page.locator('.side .side-sim').textContent()).toBe('Ruang 2 anggota · Asia/Jakarta')
-      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe('Rp14.000.000')
+      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe('Rp2.000.000')
       await page.screenshot({ path: path.join(screenshotsDir, 'summary-partner-1440.png'), fullPage: true })
 
       // Partner opens Settings: member permissions and profile update.
@@ -1159,7 +1163,8 @@ describe('Mobile shell at 390px', () => {
         )
         expect(await page.locator('.m-bottom .m-tab[aria-current="page"]').allTextContents()).toEqual(['Ringkasan'])
         expect(await page.locator('.cols-4 .kpi').count()).toBe(4)
-        expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe('Rp250.000')
+        expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe('Rp0')
+        expect(await page.locator('.cols-4 .kpi').nth(2).locator('.val').textContent()).toBe('Rp0')
         await waitForText(page.locator('.topbar-sub'), 'Keluarga Mobile · Zona waktu: Asia/Jakarta')
 
         await page.screenshot({ path: path.join(screenshotsDir, 'summary-390-light.png'), fullPage: true })
@@ -2256,15 +2261,957 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
       expect(dapurText).toContain('Realisasi Rp400.000')
       expect(transportText).toContain('Realisasi Rp100.000')
       expect(hiburanText).toContain('Realisasi Rp470.000')
+      const summaryResult = await api<HouseholdSummaryView>(page, '/api/summary')
+      expect(summaryResult.status).toBe(200)
+      const summary = summaryResult.body
       expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe(
-        'Rp12.875.000',
+        formatRupiah(summary.separation.consumptionInitial),
       )
-      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.sub').textContent()).toBe(
-        '3 rekening aktif',
+      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.sub').textContent()).toContain(
+        'Budget konsumsi disepakati',
+      )
+      expect(await page.locator('.cols-4 .kpi').nth(1).locator('.val').textContent()).toBe(
+        formatRupiah(summary.separation.consumptionPlan),
+      )
+      expect(await page.locator('.cols-4 .kpi').nth(2).locator('.val').textContent()).toBe(
+        'Rp970.000',
+      )
+      expect(await page.locator('.cols-4 .kpi').nth(2).locator('.sub').textContent()).toContain(
+        'Belum lengkap',
       )
       expect(await page.locator('[data-testid="summary-realization"]').textContent()).toContain(
         'Rp970.000',
       )
+      expect(await page.locator('[data-testid="summary-attention-card"]').textContent()).toContain(
+        'Perlu ditinjau',
+      )
     })
+  })
+})
+
+describe('Phase 4 accounts, goals, manual wealth and household summary flows', () => {
+  let today = ''
+  let month = ''
+  let bankId = ''
+  let pocketAccountId = ''
+  let newAccountId = ''
+  let motorAssetId = ''
+  let laptopAssetId = ''
+  let koperasiLiabilityId = ''
+  let loanLiabilityId = ''
+  let rumahGoalId = ''
+  let daruratGoalId = ''
+
+  async function api<T>(
+    page: Page,
+    pathName: string,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<{ status: number; body: T }> {
+    const result = await page.evaluate(
+      async ({ pathName: target, init: requestInit }) => {
+        const response = await fetch(target, {
+          method: requestInit.method ?? 'GET',
+          headers:
+            requestInit.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: requestInit.body !== undefined ? JSON.stringify(requestInit.body) : undefined,
+        })
+        const text = await response.text()
+        let body: unknown
+        try {
+          body = text ? JSON.parse(text) : null
+        } catch {
+          body = text
+        }
+        return { status: response.status, body }
+      },
+      { pathName, init },
+    )
+    return result as { status: number; body: T }
+  }
+
+  async function loadAccountsWorkspace(page: Page): Promise<AccountsWorkspace> {
+    const result = await api<AccountsWorkspace>(page, '/api/accounts')
+    expect(result.status).toBe(200)
+    return result.body
+  }
+
+  async function waitAccountsWorkspace(
+    page: Page,
+    predicate: (workspace: AccountsWorkspace) => boolean,
+    message: string,
+  ): Promise<AccountsWorkspace> {
+    let latest: AccountsWorkspace | null = null
+    await waitUntil(async () => {
+      const workspace = await loadAccountsWorkspace(page)
+      latest = workspace
+      return predicate(workspace)
+    }, message)
+    if (!latest) throw new Error(`Accounts workspace was not loaded for: ${message}`)
+    return latest
+  }
+
+  async function loadGoalsWorkspace(page: Page): Promise<GoalsWorkspace> {
+    const result = await api<GoalsWorkspace>(page, '/api/goals')
+    expect(result.status).toBe(200)
+    return result.body
+  }
+
+  async function waitGoalsWorkspace(
+    page: Page,
+    predicate: (workspace: GoalsWorkspace) => boolean,
+    message: string,
+  ): Promise<GoalsWorkspace> {
+    let latest: GoalsWorkspace | null = null
+    await waitUntil(async () => {
+      const workspace = await loadGoalsWorkspace(page)
+      latest = workspace
+      return predicate(workspace)
+    }, message)
+    if (!latest) throw new Error(`Goals workspace was not loaded for: ${message}`)
+    return latest
+  }
+
+  async function loadSummaryWorkspace(page: Page): Promise<HouseholdSummaryView> {
+    const result = await api<HouseholdSummaryView>(page, '/api/summary')
+    expect(result.status).toBe(200)
+    return result.body
+  }
+
+  function daysAgo(date: string, days: number): string {
+    const parsed = new Date(`${date}T00:00:00Z`)
+    parsed.setUTCDate(parsed.getUTCDate() - days)
+    return parsed.toISOString().slice(0, 10)
+  }
+
+  test('AC-15/AC-17 accounts: incomplete baseline, create/edit, reconcile preview and archive guards', async () => {
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/rekening`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="accounts-page"]').waitFor({ timeout: 20_000 })
+      await waitForHeading(page, 'Rekening, Aset & Kewajiban')
+
+      let workspace = await waitAccountsWorkspace(
+        page,
+        (entry) =>
+          entry.accounts.some((account) => account.name === 'Bank Bersama') &&
+          entry.accounts.some((account) => account.name === 'Kantong Dapur'),
+        'owner accounts loaded',
+      )
+      today = workspace.today
+      month = today.slice(0, 7)
+      const bank = workspace.accounts.find((account) => account.name === 'Bank Bersama')
+      const pocket = workspace.accounts.find((account) => account.name === 'Kantong Dapur')
+      if (!bank || !pocket) throw new Error('Owner household accounts are missing')
+      bankId = bank.id
+      pocketAccountId = pocket.id
+      const initialGoals = await loadGoalsWorkspace(page)
+      const rumahGoal = initialGoals.goals.find((goal) => goal.name === 'Dana Rumah')
+      if (!rumahGoal) throw new Error('Dana Rumah goal is missing')
+      rumahGoalId = rumahGoal.id
+
+      expect(bank.cachedBalance).toBe(12_500_000)
+      expect(await page.locator('[data-testid="account-row"]').count()).toBe(2)
+      expect(await page.locator('[data-testid="accounts-kpi-cash"] .val').textContent()).toBe(
+        'Rp14.000.000',
+      )
+      expect(await page.locator('[data-testid="accounts-kpi-net-worth"] .val').textContent()).toBe(
+        'Rp14.000.000',
+      )
+
+      // Equal-balance checks create a verification row and refresh last_checked_at.
+      await page.locator(`[data-testid="account-check-${pocketAccountId}"]`).click()
+      await page.locator('[data-testid="reconcile-form"]').waitFor()
+      await page.locator('[data-testid="reconcile-actual"]').fill('1.500.000')
+      await waitForText(page.locator('[data-testid="reconcile-difference"]'), 'Saldo cocok')
+      expect(await page.locator('[data-testid="reconcile-type"]').count()).toBe(0)
+      await page.locator('[data-testid="reconcile-save"]').click()
+      await waitForToast(page, 'Kantong Dapur sudah dicek. Saldo cocok Rp1.500.000.')
+
+      await page.locator(`[data-testid="account-check-${bankId}"]`).click()
+      await page.locator('[data-testid="reconcile-form"]').waitFor()
+      await page.locator('[data-testid="reconcile-actual"]').fill('12.500.000')
+      await waitForText(page.locator('[data-testid="reconcile-difference"]'), 'Saldo cocok')
+      await page.locator('[data-testid="reconcile-save"]').click()
+      await waitForToast(page, 'Bank Bersama sudah dicek. Saldo cocok Rp12.500.000.')
+      await waitAccountsWorkspace(
+        page,
+        (entry) =>
+          entry.accounts
+            .filter((account) => account.status === 'active')
+            .every((account) => account.lastCheckedAt === today),
+        'both original accounts checked today',
+      )
+
+      // Create an account: new accounts start unchecked, producing the incomplete baseline.
+      await page.locator('[data-testid="accounts-add-account"]').click()
+      await page.locator('[data-testid="account-form"]').waitFor()
+      await page.locator('[data-testid="account-name"]').fill('Dompet Lama')
+      await page.locator('[data-testid="account-type"]').selectOption('cash')
+      await page.locator('[data-testid="account-opening-balance"]').fill('500.000')
+      await page.locator('[data-testid="account-opening-date"]').fill(daysAgo(today, 10))
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-account-create-modal-1440.png'),
+        fullPage: true,
+      })
+      await page.locator('[data-testid="account-save"]').click()
+      await waitForToast(page, 'Rekening Dompet Lama ditambahkan.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => entry.accounts.some((account) => account.name === 'Dompet Lama'),
+        'new account Dompet Lama',
+      )
+      const created = workspace.accounts.find((account) => account.name === 'Dompet Lama')
+      if (!created) throw new Error('Dompet Lama account was not created')
+      newAccountId = created.id
+      expect(created.cachedBalance).toBe(500_000)
+      expect(created.lastCheckedAt).toBeNull()
+      expect(created.needsCheck).toBe(true)
+      expect(created.openingDate).toBe(daysAgo(today, 10))
+      expect(workspace.netWorth.completeness.complete).toBe(false)
+      await page
+        .locator(`[data-testid="account-row"][data-account-id="${newAccountId}"]`)
+        .waitFor({ timeout: 8_000 })
+      await page.locator('[data-testid="accounts-completeness-banner"]').waitFor()
+      await waitForText(page.locator('[data-testid="accounts-completeness-banner"]'), 'belum diperiksa')
+      await waitForText(page.locator('[data-testid="accounts-completeness-banner"]'), 'Dompet Lama')
+      await waitForText(page.locator('[data-testid="accounts-net-worth-source"]'), 'perlu cek')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-accounts-incomplete-1440.png'),
+        fullPage: true,
+      })
+
+      // Edit the account name and type.
+      await page.locator(`[data-testid="account-edit-${newAccountId}"]`).click()
+      await page.locator('[data-testid="account-form"]').waitFor()
+      await page.locator('[data-testid="account-name"]').fill('Dompet Lama Diubah')
+      await page.locator('[data-testid="account-type"]').selectOption('ewallet')
+      await page.locator('[data-testid="account-save"]').click()
+      await waitForToast(page, 'Rekening Dompet Lama Diubah diperbarui.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) =>
+          entry.accounts.some(
+            (account) => account.id === newAccountId && account.name === 'Dompet Lama Diubah',
+          ),
+        'account renamed to Dompet Lama Diubah',
+      )
+      expect(workspace.accounts.find((account) => account.id === newAccountId)?.type).toBe('ewallet')
+      await waitForText(
+        page.locator(`[data-testid="account-row"][data-account-id="${newAccountId}"]`),
+        'Dompet Lama Diubah',
+      )
+
+      // Balance check shows the difference before any correction is saved.
+      await page.locator(`[data-testid="account-check-${newAccountId}"]`).click()
+      await page.locator('[data-testid="reconcile-form"]').waitFor()
+      await page.locator('[data-testid="reconcile-actual"]').fill('450.000')
+      await waitForText(page.locator('[data-testid="reconcile-difference"]'), 'Selisih: -Rp50.000')
+      expect(await page.locator('[data-testid="reconcile-difference"]').textContent()).toContain(
+        'Penyesuaian saldo bukan belanja otomatis',
+      )
+      await page.locator('[data-testid="reconcile-description"]').fill('Koreksi selisih kas kecil')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-reconcile-preview-1440.png'),
+        fullPage: true,
+      })
+      await page.locator('[data-testid="reconcile-save"]').click()
+      await waitForToast(page, 'Dompet Lama Diubah disesuaikan. Selisih -Rp50.000.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const account = entry.accounts.find((item) => item.id === newAccountId)
+          return Boolean(account && account.cachedBalance === 450_000 && account.lastCheckedAt === today)
+        },
+        'Dompet Lama Diubah reconciled to Rp450.000',
+      )
+      const corrected = workspace.accounts.find((account) => account.id === newAccountId)
+      expect(corrected?.needsCheck).toBe(false)
+      expect(workspace.netWorth.completeness.complete).toBe(true)
+      await page.locator('[data-testid="accounts-complete-banner"]').waitFor()
+      await waitForText(page.locator('[data-testid="accounts-net-worth-source"]'), 'semua rekening sudah dicek')
+
+      // Archiving is blocked while the account backs an active goal.
+      await page.locator(`[data-testid="account-archive-${bankId}"]`).click()
+      await page.locator('[data-testid="archive-blocked-modal"]').waitFor()
+      const goalBlockedText = (await page.locator('[data-testid="archive-blocked-modal"]').textContent()) ?? ''
+      expect(goalBlockedText).toContain('Dana Rumah')
+      expect(goalBlockedText).toContain('Rp12.500.000')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-archive-blocked-goal-1440.png'),
+        fullPage: true,
+      })
+      await page.locator('[data-testid="archive-blocked-close"]').click()
+      await page.locator('[data-testid="archive-blocked-modal"]').waitFor({ state: 'detached' })
+
+      // Archiving is blocked while a balance remains.
+      await page.locator(`[data-testid="account-archive-${newAccountId}"]`).click()
+      await page.locator('[data-testid="archive-blocked-modal"]').waitFor()
+      const balanceBlockedText =
+        (await page.locator('[data-testid="archive-blocked-modal"]').textContent()) ?? ''
+      expect(balanceBlockedText).toContain('Rp450.000')
+      expect(balanceBlockedText).toContain('harus dipindahkan atau disesuaikan sampai Rp0')
+      await page.locator('[data-testid="archive-blocked-close"]').click()
+      await page.locator('[data-testid="archive-blocked-modal"]').waitFor({ state: 'detached' })
+
+      // Move the remaining balance to zero, then archive successfully.
+      await page.locator(`[data-testid="account-check-${newAccountId}"]`).click()
+      await page.locator('[data-testid="reconcile-form"]').waitFor()
+      await page.locator('[data-testid="reconcile-actual"]').fill('0')
+      await waitForText(page.locator('[data-testid="reconcile-difference"]'), 'Selisih: -Rp450.000')
+      await page.locator('[data-testid="reconcile-save"]').click()
+      await waitForToast(page, 'Dompet Lama Diubah disesuaikan. Selisih -Rp450.000.')
+      await waitAccountsWorkspace(
+        page,
+        (entry) => entry.accounts.find((item) => item.id === newAccountId)?.cachedBalance === 0,
+        'Dompet Lama Diubah balance moved to Rp0',
+      )
+      await waitUntil(
+        async () =>
+          (await page.locator(`[data-testid="account-archive-${newAccountId}"]`).count()) === 1,
+        'archive button enabled for zero-balance account',
+      )
+      await page.locator(`[data-testid="account-archive-${newAccountId}"]`).click()
+      await waitForToast(page, 'diarsipkan. Histori tetap tersimpan.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) =>
+          entry.accounts.find((item) => item.id === newAccountId)?.status === 'archived',
+        'Dompet Lama Diubah archived',
+      )
+      expect(workspace.accounts.find((item) => item.id === newAccountId)?.cachedBalance).toBe(0)
+      await waitUntil(
+        async () => (await page.locator(`[data-testid="account-edit-${newAccountId}"]`).count()) === 0,
+        'archived account hides edit action',
+      )
+      expect(await page.locator('[data-testid="accounts-kpi-cash"] .val').textContent()).toBe(
+        'Rp14.000.000',
+      )
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-accounts-archived-1440.png'),
+        fullPage: true,
+      })
+    })
+  })
+
+  test('AC-18/AC-19 manual assets and liabilities: valuation history, purchase, borrow, snapshot and payment with separate fee', async () => {
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/rekening`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="accounts-page"]').waitFor({ timeout: 20_000 })
+      await waitAccountsWorkspace(
+        page,
+        (entry) => entry.accounts.some((account) => account.id === bankId),
+        'accounts workspace for wealth flows',
+      )
+
+      // 1. Manual non-cash asset with dated valuation.
+      await page.locator('[data-testid="accounts-open-wealth"]').click()
+      await page.locator('[data-testid="wealth-form"]').waitFor()
+      await page.locator('[data-testid="wealth-name"]').fill('Motor')
+      await page.locator('[data-testid="wealth-category"]').fill('Kendaraan')
+      await page.locator('[data-testid="wealth-value"]').fill('8.000.000')
+      await page.locator('[data-testid="wealth-note"]').fill('Motor keluarga')
+      await page.locator('[data-testid="wealth-save"]').click()
+      await waitForToast(page, 'Aset manual Motor dicatat.')
+      let workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => entry.assets.some((asset) => asset.name === 'Motor'),
+        'manual asset Motor created',
+      )
+      const motor = workspace.assets.find((asset) => asset.name === 'Motor')
+      if (!motor) throw new Error('Motor asset missing')
+      motorAssetId = motor.id
+      expect(motor.currentValue).toBe(8_000_000)
+      expect(motor.valuationCount).toBe(1)
+      expect(workspace.netWorth.manualAssetsTotal).toBe(8_000_000)
+      expect(workspace.netWorth.netWorth).toBe(22_000_000)
+      await page
+        .locator(`[data-testid="asset-row"][data-asset-id="${motorAssetId}"]`)
+        .waitFor({ timeout: 8_000 })
+
+      // 2. Update valuation: difference is previewed, never cash flow, history keeps both rows.
+      await page.locator(`[data-testid="asset-valuation-${motorAssetId}"]`).click()
+      await page.locator('[data-testid="valuation-form"]').waitFor()
+      await page.locator('[data-testid="valuation-value"]').fill('7.500.000')
+      await waitForText(page.locator('[data-testid="valuation-form"]'), 'Perubahan nilai: -Rp500.000')
+      expect(await page.locator('[data-testid="valuation-form"]').textContent()).toContain(
+        'tidak dicatat sebagai pemasukan atau pengeluaran kas',
+      )
+      await page.locator('[data-testid="valuation-note"]').fill('Harga pasaran turun')
+      await page.locator('[data-testid="valuation-save"]').click()
+      await waitForToast(page, 'Penilaian Motor diperbarui menjadi Rp7.500.000.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const asset = entry.assets.find((item) => item.id === motorAssetId)
+          return Boolean(asset && asset.currentValue === 7_500_000 && asset.valuationCount === 2)
+        },
+        'Motor revalued to Rp7.500.000',
+      )
+      expect(workspace.netWorth.manualAssetsTotal).toBe(7_500_000)
+      expect(workspace.netWorth.netWorth).toBe(21_500_000)
+      await page.locator(`[data-testid="asset-history-${motorAssetId}"]`).click()
+      await page.locator('[data-testid="history-modal"]').waitFor()
+      expect(await page.locator('[data-testid="asset-history-row"]').count()).toBe(2)
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-asset-history-modal-1440.png'),
+        fullPage: true,
+      })
+      await page.getByRole('button', { name: 'Tutup', exact: true }).click()
+      await page.locator('[data-testid="history-modal"]').waitFor({ state: 'detached' })
+
+      // 3. Buy an asset from an account: cash down, asset up, net worth unchanged.
+      await page.locator('[data-testid="accounts-open-wealth"]').click()
+      await page.locator('[data-testid="wealth-form"]').waitFor()
+      await page.locator('[data-testid="wealth-mode-purchase_asset"]').click()
+      await page.locator('[data-testid="wealth-name"]').fill('Laptop')
+      await page.locator('[data-testid="wealth-category"]').fill('Elektronik')
+      await page.locator('[data-testid="wealth-value"]').fill('3.000.000')
+      await page.locator('[data-testid="wealth-account"]').selectOption(bankId)
+      await page.locator('[data-testid="wealth-save"]').click()
+      await waitForToast(page, 'Pembelian Laptop dicatat dari kas.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const bank = entry.accounts.find((account) => account.id === bankId)
+          return Boolean(bank && bank.cachedBalance === 9_500_000 && entry.assets.some((asset) => asset.name === 'Laptop'))
+        },
+        'Laptop purchased from Bank Bersama',
+      )
+      const laptop = workspace.assets.find((asset) => asset.name === 'Laptop')
+      if (!laptop) throw new Error('Laptop asset missing')
+      laptopAssetId = laptop.id
+      expect(laptop.currentValue).toBe(3_000_000)
+      expect(workspace.netWorth.accountsTotal).toBe(11_000_000)
+      expect(workspace.netWorth.manualAssetsTotal).toBe(10_500_000)
+      expect(workspace.netWorth.netWorth).toBe(21_500_000)
+
+      // 4. Manual liability lowers net worth without touching cash.
+      await page.locator('[data-testid="accounts-open-wealth"]').click()
+      await page.locator('[data-testid="wealth-form"]').waitFor()
+      await page.locator('[data-testid="wealth-mode-manual_liability"]').click()
+      await page.locator('[data-testid="wealth-name"]').fill('Utang Koperasi')
+      await page.locator('[data-testid="wealth-value"]').fill('1.000.000')
+      await page.locator('[data-testid="wealth-save"]').click()
+      await waitForToast(page, 'Kewajiban Utang Koperasi dicatat tanpa mengubah kas.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => entry.liabilities.some((liability) => liability.name === 'Utang Koperasi'),
+        'manual liability Utang Koperasi created',
+      )
+      const koperasi = workspace.liabilities.find((liability) => liability.name === 'Utang Koperasi')
+      if (!koperasi) throw new Error('Utang Koperasi liability missing')
+      koperasiLiabilityId = koperasi.id
+      expect(koperasi.currentBalance).toBe(1_000_000)
+      expect(workspace.netWorth.accountsTotal).toBe(11_000_000)
+      expect(workspace.netWorth.liabilitiesTotal).toBe(1_000_000)
+      expect(workspace.netWorth.netWorth).toBe(20_500_000)
+
+      // 5. Borrowing adds cash and liability in equal measure; it is not income.
+      await page.locator('[data-testid="accounts-open-wealth"]').click()
+      await page.locator('[data-testid="wealth-form"]').waitFor()
+      await page.locator('[data-testid="wealth-mode-borrow"]').click()
+      await page.locator('[data-testid="wealth-name"]').fill('Pinjaman Motor')
+      await page.locator('[data-testid="wealth-value"]').fill('2.000.000')
+      await page.locator('[data-testid="wealth-account"]').selectOption(bankId)
+      await page.locator('[data-testid="wealth-save"]').click()
+      await waitForToast(page, 'Pinjaman Pinjaman Motor masuk ke rekening dan kewajiban.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) =>
+          entry.accounts.find((account) => account.id === bankId)?.cachedBalance === 11_500_000 &&
+          entry.liabilities.some((liability) => liability.name === 'Pinjaman Motor'),
+        'Pinjaman Motor borrowed into Bank Bersama',
+      )
+      const loan = workspace.liabilities.find((liability) => liability.name === 'Pinjaman Motor')
+      if (!loan) throw new Error('Pinjaman Motor liability missing')
+      loanLiabilityId = loan.id
+      expect(loan.currentBalance).toBe(2_000_000)
+      expect(workspace.netWorth.accountsTotal).toBe(13_000_000)
+      expect(workspace.netWorth.liabilitiesTotal).toBe(3_000_000)
+      expect(workspace.netWorth.netWorth).toBe(20_500_000)
+
+      // 6. Manual liability snapshot updates the outstanding balance.
+      await page.locator(`[data-testid="liability-snapshot-${koperasiLiabilityId}"]`).click()
+      await page.locator('[data-testid="snapshot-form"]').waitFor()
+      await page.locator('[data-testid="snapshot-balance"]').fill('900.000')
+      await waitForText(page.locator('[data-testid="snapshot-form"]'), 'Perubahan kewajiban: -Rp100.000')
+      await page.locator('[data-testid="snapshot-note"]').fill('Sisa setelah cicilan')
+      await page.locator('[data-testid="snapshot-save"]').click()
+      await waitForToast(page, 'Sisa kewajiban Utang Koperasi diperbarui menjadi Rp900.000.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const liability = entry.liabilities.find((item) => item.id === koperasiLiabilityId)
+          return Boolean(liability && liability.currentBalance === 900_000 && liability.snapshotCount === 2)
+        },
+        'Utang Koperasi snapshot Rp900.000',
+      )
+      expect(workspace.netWorth.liabilitiesTotal).toBe(2_900_000)
+      expect(workspace.netWorth.netWorth).toBe(20_600_000)
+
+      // 7. Pay principal plus a separate fee posted to a detail expense category.
+      await page.locator(`[data-testid="liability-pay-${loanLiabilityId}"]`).click()
+      await page.locator('[data-testid="pay-form"]').waitFor()
+      await page.locator('[data-testid="pay-account"]').selectOption(bankId)
+      await page.locator('[data-testid="pay-principal"]').fill('500.000')
+      await page.locator('[data-testid="pay-fee"]').fill('50.000')
+      await page.locator('[data-testid="pay-budget-item"]').waitFor({ timeout: 8_000 })
+      await waitUntil(
+        async () =>
+          (await page.locator('[data-testid="pay-budget-item"] option').count()) > 1,
+        'detail expense options for the fee',
+      )
+      await page.locator('[data-testid="pay-budget-item"]').selectOption({ label: 'Transportasi' })
+      await page.locator('[data-testid="pay-description"]').fill('Cicilan motor dan bunga')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-pay-liability-modal-1440.png'),
+        fullPage: true,
+      })
+      await page.locator('[data-testid="pay-save"]').click()
+      await waitForToast(page, 'Pembayaran Pinjaman Motor dicatat.')
+      workspace = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const bank = entry.accounts.find((account) => account.id === bankId)
+          const liability = entry.liabilities.find((item) => item.id === loanLiabilityId)
+          return Boolean(
+            bank &&
+              bank.cachedBalance === 10_950_000 &&
+              liability &&
+              liability.currentBalance === 1_500_000,
+          )
+        },
+        'loan payment lowers cash and liability with fee',
+      )
+      expect(workspace.netWorth.accountsTotal).toBe(12_450_000)
+      expect(workspace.netWorth.manualAssetsTotal).toBe(10_500_000)
+      expect(workspace.netWorth.liabilitiesTotal).toBe(2_400_000)
+      expect(workspace.netWorth.netWorth).toBe(20_550_000)
+      const budgetAfterFee = await api<BudgetWorkspace>(
+        page,
+        `/api/budget?month=${encodeURIComponent(month)}`,
+      )
+      expect(budgetAfterFee.status).toBe(200)
+      const transport = budgetAfterFee.body.items.find((item) => item.name === 'Transportasi')
+      expect(transport?.realization).toBe(50_000)
+
+      await waitForText(
+        page.locator(`[data-testid="asset-row"][data-asset-id="${laptopAssetId}"]`),
+        'Laptop',
+      )
+      await waitForText(
+        page.locator(`[data-testid="liability-row"][data-liability-id="${loanLiabilityId}"]`),
+        'Pinjaman Motor',
+      )
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-accounts-wealth-1440.png'),
+        fullPage: true,
+      })
+    })
+  })
+
+  test('AC-16/AC-20 goals: optional target, allocate, release, use, shortfall warning and complete', async () => {
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/tujuan`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="goals-page"]').waitFor({ timeout: 20_000 })
+      await waitForHeading(page, 'Tujuan Bersama')
+
+      let workspace = await waitGoalsWorkspace(
+        page,
+        (entry) => entry.goals.some((goal) => goal.name === 'Dana Rumah'),
+        'goals workspace loaded',
+      )
+      expect(workspace.shortfalls.length).toBe(0)
+      expect(await page.locator('[data-testid="goals-backing-card"]').count()).toBe(1)
+      await waitForText(page.locator('[data-testid="goals-backing-card"]').first(), 'Bank Bersama')
+      const rumah = workspace.goals.find((goal) => goal.name === 'Dana Rumah')
+      if (!rumah) throw new Error('Dana Rumah goal missing')
+      rumahGoalId = rumah.id
+      expect(rumah.allocatedAmount).toBe(5_000_000)
+
+      // Create a goal without a target amount.
+      await page.locator('[data-testid="goals-add"]').click()
+      await page.locator('[data-testid="goal-form"]').waitFor()
+      await page.locator('[data-testid="goal-name"]').fill('Dana Darurat')
+      await page.locator('[data-testid="goal-save"]').click()
+      await waitForToast(page, 'Tujuan Dana Darurat ditambahkan.')
+      workspace = await waitGoalsWorkspace(
+        page,
+        (entry) => entry.goals.some((goal) => goal.name === 'Dana Darurat'),
+        'goal Dana Darurat created',
+      )
+      const darurat = workspace.goals.find((goal) => goal.name === 'Dana Darurat')
+      if (!darurat) throw new Error('Dana Darurat goal missing')
+      daruratGoalId = darurat.id
+      expect(darurat.targetAmount).toBeNull()
+      expect(darurat.progressPercent).toBeNull()
+      await page
+        .locator(`[data-testid="goal-card"][data-goal-id="${daruratGoalId}"]`)
+        .waitFor({ timeout: 8_000 })
+      await waitForText(
+        page.locator(`[data-testid="goal-card"][data-goal-id="${daruratGoalId}"]`),
+        'Tanpa target',
+      )
+
+      // Edit the goal to add an optional target, date, owner and note.
+      await page.locator(`[data-testid="goal-edit-${daruratGoalId}"]`).click()
+      await page.locator('[data-testid="goal-form"]').waitFor()
+      await page.locator('[data-testid="goal-target"]').fill('2.000.000')
+      await page.locator('[data-testid="goal-target-date"]').fill('2027-06-30')
+      await page.locator('[data-testid="goal-owner"]').selectOption({ index: 1 })
+      await page.locator('[data-testid="goal-note-input"]').fill('Dana cadangan keluarga')
+      await page.locator('[data-testid="goal-save"]').click()
+      await waitForToast(page, 'Tujuan Dana Darurat diperbarui.')
+      await waitGoalsWorkspace(
+        page,
+        (entry) => {
+          const goal = entry.goals.find((item) => item.id === daruratGoalId)
+          return Boolean(
+            goal &&
+              goal.targetAmount === 2_000_000 &&
+              goal.targetDate === '2027-06-30' &&
+              goal.note === 'Dana cadangan keluarga' &&
+              goal.ownerUserId !== null,
+          )
+        },
+        'Dana Darurat edited with target and note',
+      )
+      await waitForText(
+        page.locator(`[data-testid="goal-card"][data-goal-id="${daruratGoalId}"]`),
+        'Target 30 Jun 2027',
+      )
+
+      // Allocate existing Bank Bersama balance to the goal; progress comes from actual allocations.
+      await page.locator(`[data-testid="goal-manage-${daruratGoalId}"]`).click()
+      await page.locator('[data-testid="goal-manage-modal"]').waitFor()
+      await page.locator('[data-testid="goal-allocate-account"]').selectOption(bankId)
+      await page.locator('[data-testid="goal-allocate-amount"]').fill('1.000.000')
+      await waitForText(page.locator('[data-testid="goal-manage-modal"]'), 'Rp4.950.000')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-goal-allocate-modal-1440.png'),
+        fullPage: true,
+      })
+      await page.locator('[data-testid="goal-manage-save"]').click()
+      await waitForToast(page, 'Rp1.000.000 dialokasikan untuk Dana Darurat dari Bank Bersama.')
+      await waitGoalsWorkspace(
+        page,
+        (entry) => {
+          const goal = entry.goals.find((item) => item.id === daruratGoalId)
+          const bank = entry.accounts.find((account) => account.id === bankId)
+          return Boolean(
+            goal &&
+              goal.allocatedAmount === 1_000_000 &&
+              goal.progressPercent === 50 &&
+              bank &&
+              bank.activeAllocatedAmount === 6_000_000 &&
+              bank.availableAmount === 4_950_000,
+          )
+        },
+        'Dana Darurat allocated Rp1.000.000',
+      )
+
+      // Release part of the allocation back to free cash (not an expense).
+      await page.locator(`[data-testid="goal-manage-${daruratGoalId}"]`).click()
+      await page.locator('[data-testid="goal-manage-modal"]').waitFor()
+      await page.locator('[data-testid="goal-manage-mode-release"]').click()
+      await page.locator('[data-testid="goal-release-allocation"]').waitFor()
+      await page.locator('[data-testid="goal-release-amount"]').fill('400.000')
+      await page.locator('[data-testid="goal-manage-save"]').click()
+      await waitForToast(page, 'Rp400.000 dilepas dari Dana Darurat; sisa alokasi Rp600.000. Bukan pengeluaran.')
+      await waitGoalsWorkspace(
+        page,
+        (entry) => entry.goals.find((item) => item.id === daruratGoalId)?.allocatedAmount === 600_000,
+        'Dana Darurat allocation reduced to Rp600.000',
+      )
+
+      // Use goal funds against the active allocation with an optional detail budget item.
+      await page.locator(`[data-testid="goal-manage-${daruratGoalId}"]`).click()
+      await page.locator('[data-testid="goal-manage-modal"]').waitFor()
+      await page.locator('[data-testid="goal-manage-mode-use"]').click()
+      await page.locator('[data-testid="goal-use-allocation"]').waitFor()
+      await page.locator('[data-testid="goal-use-amount"]').fill('100.000')
+      await page.locator('[data-testid="goal-use-description"]').fill('Beli obat keluarga')
+      await page.locator('[data-testid="goal-use-budget-item"]').waitFor({ timeout: 8_000 })
+      await waitUntil(
+        async () =>
+          (await page.locator('[data-testid="goal-use-budget-item"] option').count()) > 1,
+        'detail expense options for goal use',
+      )
+      await page.locator('[data-testid="goal-use-budget-item"]').selectOption({ label: 'Transportasi' })
+      await page.locator('[data-testid="goal-manage-save"]').click()
+      await waitForToast(page, 'Pemakaian Rp100.000 dari Dana Darurat dicatat')
+      await waitGoalsWorkspace(
+        page,
+        (entry) => {
+          const goal = entry.goals.find((item) => item.id === daruratGoalId)
+          const bank = entry.accounts.find((account) => account.id === bankId)
+          return Boolean(
+            goal &&
+              goal.allocatedAmount === 500_000 &&
+              goal.withdrawnAmount === 100_000 &&
+              bank &&
+              bank.cachedBalance === 10_850_000,
+          )
+        },
+        'Dana Darurat used Rp100.000',
+      )
+
+      // Drop the account balance below active allocations to trigger the shortfall warning.
+      await page.goto(`${BASE}/rekening`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="accounts-page"]').waitFor({ timeout: 20_000 })
+      await page.locator(`[data-testid="account-check-${bankId}"]`).click()
+      await page.locator('[data-testid="reconcile-form"]').waitFor()
+      await page.locator('[data-testid="reconcile-actual"]').fill('4.000.000')
+      await waitForText(page.locator('[data-testid="reconcile-difference"]'), 'Selisih: -Rp6.850.000')
+      await page.locator('[data-testid="reconcile-save"]').click()
+      await waitForToast(page, 'Bank Bersama disesuaikan. Selisih -Rp6.850.000.')
+      const accountsAfterDrop = await waitAccountsWorkspace(
+        page,
+        (entry) => {
+          const bank = entry.accounts.find((account) => account.id === bankId)
+          return Boolean(bank && bank.cachedBalance === 4_000_000 && bank.shortfall === 1_500_000)
+        },
+        'Bank Bersama balance Rp4.000.000 below Rp5.500.000 allocations',
+      )
+      expect(accountsAfterDrop.netWorth.completeness.complete).toBe(true)
+      await waitForText(page.locator(`[data-testid="account-row"][data-account-id="${bankId}"]`), 'Kurang dukung Rp1.500.000')
+
+      await page.goto(`${BASE}/tujuan`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="goals-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="goals-shortfall-banner"]').waitFor()
+      const shortfallText = (await page.locator('[data-testid="goals-shortfall-banner"]').textContent()) ?? ''
+      expect(shortfallText).toContain('Kekurangan dukungan saldo di Bank Bersama')
+      expect(shortfallText).toContain('-Rp1.500.000')
+      expect(await page.locator('[data-testid="goal-backing-warning"]').count()).toBe(2)
+      const backingText = (await page.locator('[data-testid="goals-backing-card"]').first().textContent()) ?? ''
+      expect(backingText).toContain('Rp4.000.000')
+      expect(backingText).toContain('-Rp1.500.000')
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-goals-shortfall-1440.png'),
+        fullPage: true,
+      })
+
+      // Adjust allocation from the warning: release Rp1.500.000 from Dana Rumah.
+      await page.locator(`[data-testid="goals-shortfall-adjust-${bankId}"]`).click()
+      await page.locator('[data-testid="goal-release-allocation"]').waitFor()
+      const releaseOptionText =
+        (await page.locator('[data-testid="goal-release-allocation"] option:checked').textContent()) ?? ''
+      expect(releaseOptionText).toContain('Bank Bersama')
+      await page.locator('[data-testid="goal-release-amount"]').fill('1.500.000')
+      await page.locator('[data-testid="goal-manage-save"]').click()
+      await waitForToast(page, 'Rp1.500.000 dilepas dari Dana Rumah; sisa alokasi Rp3.500.000. Bukan pengeluaran.')
+      await waitGoalsWorkspace(
+        page,
+        (entry) =>
+          entry.shortfalls.length === 0 &&
+          entry.goals.find((goal) => goal.id === rumahGoalId)?.allocatedAmount === 3_500_000 &&
+          entry.accounts.find((account) => account.id === bankId)?.activeAllocatedAmount === 4_000_000,
+        'shortfall resolved by releasing Dana Rumah allocation',
+      )
+      await page.locator('[data-testid="goals-shortfall-banner"]').waitFor({ state: 'detached' })
+      expect(await page.locator('[data-testid="goal-backing-warning"]').count()).toBe(0)
+
+      // Complete the goal even though the optional target was not reached.
+      await page.locator(`[data-testid="goal-complete-${daruratGoalId}"]`).click()
+      await page.locator('[data-testid="goal-complete-modal"]').waitFor()
+      await page.locator('[data-testid="goal-complete-confirm"]').click()
+      await waitForToast(page, 'Tujuan Dana Darurat ditandai selesai.')
+      await waitGoalsWorkspace(
+        page,
+        (entry) =>
+          entry.goals.find((goal) => goal.id === daruratGoalId)?.status === 'completed',
+        'Dana Darurat marked completed',
+      )
+      await page
+        .locator(`[data-testid="goal-card-completed"][data-goal-id="${daruratGoalId}"]`)
+        .waitFor({ timeout: 8_000 })
+      expect(await page.locator('[data-testid="goal-card"]').count()).toBe(1)
+      expect(await page.locator('[data-testid="goal-card"]').first().getAttribute('data-goal-id')).toBe(
+        rumahGoalId,
+      )
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-goals-1440.png'),
+        fullPage: true,
+      })
+    })
+  })
+
+  test('AC-21 summary: completeness before totals, honest KPIs, separation, attention, goal cards and dated net worth', async () => {
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      await waitForText(page.locator('.main h1'), 'Ringkasan Keluarga')
+      const summary = await loadSummaryWorkspace(page)
+
+      expect(summary.household.name).toBe('Keluarga Pratama Baru')
+      expect(summary.month).toBe(month)
+      expect(summary.completeness.complete).toBe(false)
+      expect(summary.completeness.periodComplete).toBe(false)
+      expect(summary.completeness.accountsComplete).toBe(true)
+      expect(summary.completeness.goalsComplete).toBe(true)
+      expect(summary.completeness.unreportedCount).toBeGreaterThanOrEqual(1)
+      expect(summary.completeness.shortfallCount).toBe(0)
+      expect(summary.completeness.uncheckedAccountCount).toBe(0)
+
+      // Net worth: only active cash + manual assets − liabilities, goal allocations never added again.
+      expect(summary.netWorth.accountsTotal).toBe(5_500_000)
+      expect(summary.netWorth.manualAssetsTotal).toBe(10_500_000)
+      expect(summary.netWorth.liabilitiesTotal).toBe(2_400_000)
+      expect(summary.netWorth.netWorth).toBe(13_600_000)
+      expect(summary.netWorth.completeness.complete).toBe(true)
+
+      // Consumption plan vs reported realization, with goal deposits separated.
+      expect(summary.separation.consumptionInitial).toBe(2_000_000)
+      expect(summary.separation.consumptionPlan).toBe(2_000_000)
+      expect(summary.separation.consumptionRealization).toBe(150_000)
+      expect(summary.separation.goalDepositPlan).toBe(2_000_000)
+      expect(summary.separation.goalDepositActual).toBe(3_500_000)
+
+      // Completeness banner comes before the KPI grid (FR-08).
+      const banner = page.locator('[data-testid="summary-completeness-banner"]')
+      await banner.waitFor()
+      const bannerText = (await banner.textContent()) ?? ''
+      expect(bannerText).toContain('belum dilaporkan')
+      expect(bannerText).toContain('Pos belum dilaporkan tidak dianggap Rp0')
+      const bannerBeforeKpi = await page.evaluate(() => {
+        const bannerEl = document.querySelector('[data-testid="summary-completeness-banner"]')
+        const kpiEl = document.querySelector('[data-testid="summary-kpi-initial"]')
+        if (!bannerEl || !kpiEl) return false
+        return Boolean(bannerEl.compareDocumentPosition(kpiEl) & Node.DOCUMENT_POSITION_FOLLOWING)
+      })
+      expect(bannerBeforeKpi).toBe(true)
+
+      const kpis = page.locator('.cols-4 .kpi')
+      expect(await kpis.count()).toBe(4)
+      expect(await kpis.nth(0).locator('.lbl').textContent()).toContain('Rencana awal')
+      expect(await kpis.nth(0).locator('.val').textContent()).toBe(
+        formatRupiah(summary.separation.consumptionInitial),
+      )
+      expect(await kpis.nth(1).locator('.lbl').textContent()).toContain('Budget berjalan')
+      expect(await kpis.nth(1).locator('.val').textContent()).toBe(
+        formatRupiah(summary.separation.consumptionPlan),
+      )
+      expect(await kpis.nth(1).locator('.sub').textContent()).toContain(
+        `Setoran tujuan ${formatRupiah(summary.separation.goalDepositPlan)} dipisah`,
+      )
+      expect(await kpis.nth(2).locator('.lbl').textContent()).toContain('Realisasi tercatat')
+      expect(await kpis.nth(2).locator('.val').textContent()).toBe(
+        formatRupiah(summary.separation.consumptionRealization),
+      )
+      expect(await kpis.nth(2).locator('.sub').textContent()).toContain('Belum lengkap')
+      expect(await kpis.nth(3).locator('.lbl').textContent()).toContain('Selisih berjalan')
+      expect(await kpis.nth(3).locator('.val').textContent()).toBe(
+        formatRupiahSigned(summary.separation.consumptionPlan - summary.separation.consumptionRealization),
+      )
+      expect(await kpis.nth(3).locator('.val').textContent()).toBe('+Rp1.850.000')
+
+      // Attention list flags unreported categories, not shortfall or overspend.
+      const attentionRows = page.locator('[data-testid="summary-attention-row"]')
+      await waitUntil(async () => (await attentionRows.count()) > 0, 'attention rows rendered')
+      const unreportedRow = page.locator('[data-testid="summary-attention-row"][data-kind="unreported"]')
+      expect(await unreportedRow.count()).toBeGreaterThanOrEqual(1)
+      const unreportedTexts = (await unreportedRow.allTextContents()).join(' | ')
+      expect(unreportedTexts).toContain('Belanja Dapur')
+      expect(unreportedTexts).toContain('Belum dilaporkan')
+      expect(await page.locator('[data-testid="summary-attention-row"][data-kind="account_shortfall"]').count()).toBe(0)
+      expect(await page.locator('[data-testid="summary-attention-row"][data-kind="account_unchecked"]').count()).toBe(0)
+
+      // Realization card keeps consumption and goal deposit numbers separate.
+      const realizationText = (await page.locator('[data-testid="summary-realization"]').textContent()) ?? ''
+      expect(realizationText).toContain('Realisasi konsumsi dilaporkan')
+      expect(realizationText).toContain('Rencana setoran tujuan')
+      expect(realizationText).toContain('Aktual setoran tujuan')
+      expect(realizationText).toContain(formatRupiah(summary.separation.goalDepositPlan))
+      expect(realizationText).toContain(formatRupiah(summary.separation.goalDepositActual))
+      expect(realizationText).toContain('dipisah dari konsumsi')
+
+      // Goal progress cards: active goals only, actual allocation source + updated date.
+      expect(summary.goalCards.map((goal) => goal.id)).toEqual([rumahGoalId])
+      const goalRows = page.locator('[data-testid="summary-goal-row"]')
+      expect(await goalRows.count()).toBe(1)
+      const goalText = (await goalRows.first().textContent()) ?? ''
+      expect(goalText).toContain('Dana Rumah')
+      expect(goalText).toContain('Alokasi aktual di Bank Bersama')
+      expect(goalText).toContain('Diperbarui')
+      expect(goalText).toContain('Rp3.500.000')
+      expect(goalText).toContain(`${Math.round(summary.goalCards[0]!.progressPercent ?? 0)}%`)
+      expect(goalText).toContain('Sesuai rencana')
+      expect(
+        await page.locator(`[data-testid="summary-goal-row"][data-goal-id="${daruratGoalId}"]`).count(),
+      ).toBe(0)
+
+      // Dated recorded net worth card with completeness/source dates.
+      expect(await page.locator('[data-testid="summary-net-worth"]').textContent()).toBe(
+        formatRupiah(summary.netWorth.netWorth),
+      )
+      expect(await page.locator('[data-testid="summary-net-worth"]').textContent()).toBe('Rp13.600.000')
+      expect(await page.locator('[data-testid="summary-net-worth-status"]').textContent()).toBe('Lengkap')
+      const netWorthText = (await page.locator('[data-testid="summary-net-worth-card"]').textContent()) ?? ''
+      expect(netWorthText).toContain('Kekayaan bersih tercatat')
+      expect(netWorthText).toContain('per ')
+      expect(netWorthText).toContain('Semua rekening aktif sudah diperiksa')
+      expect(netWorthText).toContain('Nilai aset manual per')
+      expect(netWorthText).toContain('kewajiban diperbarui')
+      expect(netWorthText).toContain('Total rekening kas')
+      expect(netWorthText).toContain('Aset manual nonkas')
+      expect(netWorthText).toContain('Kewajiban tercatat')
+
+      // Accounts list still keeps archived accounts visible with Arsip badge.
+      const accountRows = page.locator('[data-testid="summary-account-row"]')
+      expect(await accountRows.count()).toBe(3)
+      const archivedRow = accountRows.filter({ hasText: 'Dompet Lama Diubah' })
+      expect(await archivedRow.count()).toBe(1)
+      expect(await archivedRow.textContent()).toContain('Arsip')
+
+      expect(await page.locator('[data-testid="summary-member-row"]').count()).toBe(1)
+      expect(await page.locator('[data-testid="summary-member-row"]').first().textContent()).toContain(
+        'Rina Pratama',
+      )
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      )
+      expect(overflow).toBeLessThanOrEqual(0)
+      await page.screenshot({
+        path: path.join(screenshotsDir, 'phase4-summary-1440.png'),
+        fullPage: true,
+      })
+    })
+  })
+
+  test('Phase 4 accounts and goals stay usable on a 390px phone viewport', async () => {
+    await withPage(
+      {
+        width: 390,
+        height: 844,
+        isMobile: true,
+        hasTouch: true,
+        storageState: ownerStorage,
+      },
+      async (page) => {
+        await page.goto(`${BASE}/tujuan`, { waitUntil: 'networkidle' })
+        await page.locator('[data-testid="goals-page"]').waitFor({ timeout: 20_000 })
+        await page.locator('[data-testid="goals-backing-card"]').first().waitFor()
+        const goalsOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        )
+        expect(goalsOverflow).toBeLessThanOrEqual(0)
+        await page.screenshot({
+          path: path.join(screenshotsDir, 'phase4-goals-390.png'),
+          fullPage: true,
+        })
+
+        await page.goto(`${BASE}/rekening`, { waitUntil: 'networkidle' })
+        await page.locator('[data-testid="accounts-page"]').waitFor({ timeout: 20_000 })
+        await page.locator('[data-testid="accounts-list-card"]').waitFor()
+        const accountsOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        )
+        expect(accountsOverflow).toBeLessThanOrEqual(0)
+        await page.screenshot({
+          path: path.join(screenshotsDir, 'phase4-accounts-390.png'),
+          fullPage: true,
+        })
+      },
+    )
   })
 })

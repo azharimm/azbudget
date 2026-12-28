@@ -74,6 +74,27 @@ import {
   updateHousehold,
   updateUserProfile,
   upsertUserByOidc,
+  createAccount,
+  updateAccount,
+  previewAccountReconcile,
+  reconcileAccount,
+  archiveAccount,
+  getAccountsWorkspace,
+  getGoalsWorkspace,
+  getHouseholdSummary,
+  createGoal,
+  updateGoal,
+  completeGoal,
+  allocateToGoal,
+  releaseGoalAllocation,
+  useGoalFunds,
+  purchaseAsset,
+  recordAssetValuation,
+  borrowLiability,
+  payLiability,
+  createManualAsset,
+  createManualLiability,
+  createLiabilitySnapshot,
   type AuthenticatedIdentity,
 } from './services'
 
@@ -211,7 +232,7 @@ app.get('/api/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 3,
+    phase: 4,
     time: new Date().toISOString(),
   }),
 )
@@ -780,6 +801,235 @@ app.get('/api/history', requireAuth, async (c) => {
     limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
   })
   return c.json(result)
+})
+
+// ---------------------------------------------------------------------------
+// Phase 4: accounts, goals, manual assets/liabilities, household summary
+// ---------------------------------------------------------------------------
+
+app.get('/api/accounts', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const workspace = await getAccountsWorkspace(c.env.DB, {
+    householdId: membership.household.id,
+    nowMs: Date.now(),
+  })
+  return c.json(workspace)
+})
+
+app.post('/api/accounts', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createAccount(c.env.DB, withOperationContext(c, membership, body) as never)
+  return c.json(result, 201)
+})
+
+app.patch('/api/accounts/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.accountId = c.req.param('id')
+  const result = await updateAccount(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/accounts/:id/reconcile/preview', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const raw =
+    body !== null && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {}
+  const result = await previewAccountReconcile(c.env.DB, membership.household.id, {
+    ...raw,
+    accountId: c.req.param('id'),
+  })
+  return c.json(result)
+})
+
+app.post('/api/accounts/:id/reconcile', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.accountId = c.req.param('id')
+  const result = await reconcileAccount(c.env.DB, input)
+  return c.json(result, 201)
+})
+
+app.post('/api/accounts/:id/archive', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.accountId = c.req.param('id')
+  const result = await archiveAccount(c.env.DB, input)
+  return c.json(result)
+})
+
+app.get('/api/goals', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const workspace = await getGoalsWorkspace(c.env.DB, {
+    householdId: membership.household.id,
+    month: queryText(c.req.query('month')) ?? null,
+    nowMs: Date.now(),
+  })
+  return c.json(workspace)
+})
+
+app.post('/api/goals', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createGoal(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result, 201)
+})
+
+app.patch('/api/goals/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.goalId = c.req.param('id')
+  const result = await updateGoal(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/goals/:id/complete', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.goalId = c.req.param('id')
+  const result = await completeGoal(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/goals/:id/allocations', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.goalId = c.req.param('id')
+  const result = await allocateToGoal(c.env.DB, input as never)
+  return c.json(result, 201)
+})
+
+app.post('/api/goals/:id/allocations/:allocationId/release', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.allocationId = c.req.param('allocationId')
+  const result = await releaseGoalAllocation(c.env.DB, input as never)
+  return c.json(result)
+})
+
+app.post('/api/goals/:id/use', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.goalId = c.req.param('id')
+  const result = await useGoalFunds(c.env.DB, input as never)
+  return c.json(result, 201)
+})
+
+app.get('/api/assets', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const workspace = await getAccountsWorkspace(c.env.DB, {
+    householdId: membership.household.id,
+    nowMs: Date.now(),
+  })
+  return c.json({ assets: workspace.assets, netWorth: workspace.netWorth })
+})
+
+app.post('/api/assets', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createManualAsset(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result, 201)
+})
+
+app.post('/api/assets/purchase', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await purchaseAsset(c.env.DB, withOperationContext(c, membership, body) as never)
+  return c.json(result, 201)
+})
+
+app.post('/api/assets/:id/valuations', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.assetId = c.req.param('id')
+  const result = await recordAssetValuation(c.env.DB, input as never)
+  return c.json(result, 201)
+})
+
+app.get('/api/liabilities', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const workspace = await getAccountsWorkspace(c.env.DB, {
+    householdId: membership.household.id,
+    nowMs: Date.now(),
+  })
+  return c.json({ liabilities: workspace.liabilities, netWorth: workspace.netWorth })
+})
+
+app.post('/api/liabilities', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createManualLiability(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result, 201)
+})
+
+app.post('/api/liabilities/borrow', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await borrowLiability(c.env.DB, withOperationContext(c, membership, body) as never)
+  return c.json(result, 201)
+})
+
+app.post('/api/liabilities/:id/payments', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.liabilityId = c.req.param('id')
+  const result = await payLiability(c.env.DB, input as never)
+  return c.json(result, 201)
+})
+
+app.post('/api/liabilities/:id/snapshots', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.liabilityId = c.req.param('id')
+  const result = await createLiabilitySnapshot(c.env.DB, input)
+  return c.json(result, 201)
+})
+
+app.get('/api/summary', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const summary = await getHouseholdSummary(c.env.DB, {
+    householdId: membership.household.id,
+    month: queryText(c.req.query('month')) ?? null,
+    nowMs: Date.now(),
+  })
+  return c.json(summary)
 })
 
 // ---------------------------------------------------------------------------

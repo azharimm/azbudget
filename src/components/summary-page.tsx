@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { Icon } from '@/components/icon'
 import {
   ACCOUNT_TYPE_ICON,
@@ -10,10 +10,84 @@ import {
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
-import { formatMonthLabel } from '@/lib/format-date'
+import { formatDateShort, formatMonthLabel, formatMonthShort } from '@/lib/format-date'
 import { initialsOf, memberRoleLabel } from '@/lib/people'
 import { formatRupiah, formatRupiahSigned } from '@/shared/format'
 import type { BudgetWorkspace } from '@/shared/phase3'
+import type {
+  GoalView,
+  HouseholdSummaryView,
+  SummaryAttentionKind,
+} from '@/shared/phase4'
+
+const ATTENTION_META: Record<
+  SummaryAttentionKind,
+  { icon: string; label: string; tone: string; bg: string; color: string }
+> = {
+  over_initial: {
+    icon: 'triangle-alert',
+    label: 'Melewati awal',
+    tone: 'danger',
+    bg: 'var(--danger-soft)',
+    color: 'var(--danger)',
+  },
+  over_current: {
+    icon: 'triangle-alert',
+    label: 'Melewati budget',
+    tone: 'danger',
+    bg: 'var(--danger-soft)',
+    color: 'var(--danger)',
+  },
+  stale: {
+    icon: 'clock',
+    label: 'Perlu diperbarui',
+    tone: 'warn',
+    bg: 'var(--warn-soft)',
+    color: 'var(--warn)',
+  },
+  unreported: {
+    icon: 'alert-circle',
+    label: 'Belum dilaporkan',
+    tone: '',
+    bg: 'var(--rail)',
+    color: 'var(--ink-soft)',
+  },
+  needs_review: {
+    icon: 'alert-circle',
+    label: 'Perlu ditinjau',
+    tone: 'warn',
+    bg: 'var(--warn-soft)',
+    color: 'var(--warn)',
+  },
+  goal_deposit_partial: {
+    icon: 'target',
+    label: 'Setoran sebagian',
+    tone: 'warn',
+    bg: 'var(--warn-soft)',
+    color: 'var(--warn)',
+  },
+  goal_deposit_not_started: {
+    icon: 'target',
+    label: 'Belum dialokasikan',
+    tone: 'warn',
+    bg: 'var(--warn-soft)',
+    color: 'var(--warn)',
+  },
+  account_unchecked: {
+    icon: 'wallet',
+    label: 'Perlu dicek',
+    tone: 'warn',
+    bg: 'var(--warn-soft)',
+    color: 'var(--warn)',
+  },
+  account_shortfall: {
+    icon: 'triangle-alert',
+    label: 'Saldo kurang',
+    tone: 'danger',
+    bg: 'var(--danger-soft)',
+    color: 'var(--danger)',
+  },
+}
 
 function summaryModeLabel(item: BudgetWorkspace['items'][number]): string {
   if (item.kind === 'goal_deposit') return 'Setoran tujuan'
@@ -22,14 +96,31 @@ function summaryModeLabel(item: BudgetWorkspace['items'][number]): string {
   return 'Ringkas: Total'
 }
 
+function goalPlanBadge(goal: GoalView): { label: string; tone: string } {
+  switch (goal.depositPlan.status) {
+    case 'complete':
+      return { label: 'Sesuai rencana', tone: 'ok' }
+    case 'partial':
+      return { label: 'Setoran sebagian', tone: 'warn' }
+    case 'not_started':
+      return { label: 'Belum dialokasikan', tone: 'warn' }
+    default:
+      return { label: 'Tanpa rencana', tone: '' }
+  }
+}
+
+function goalCardInstruction(goal: GoalView): string {
+  return goal.note ?? ''
+}
+
 export function SummaryPage() {
   const { t } = useLocale()
   const { me, refresh } = useSession()
-  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
+  const [workspace, setWorkspace] = useState<HouseholdSummaryView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchWorkspace = useCallback(() => apiFetch<BudgetWorkspace>('/api/budget'), [])
+  const fetchWorkspace = useCallback(() => apiFetch<HouseholdSummaryView>('/api/summary'), [])
 
   useEffect(() => {
     let active = true
@@ -119,7 +210,7 @@ export function SummaryPage() {
         <div className="card pad stack">
           <div className="banner danger" role="alert">
             <Icon name="alert-circle" />
-            <div>{error ?? t('Summary could not be loaded.', 'Ringkasan belum bisa dimuat.')}</div>
+            <div>{error ?? t('Summary could not be loaded.', 'Ringkasan tidak dapat dimuat.')}</div>
           </div>
           <div>
             <button type="button" className="btn" onClick={() => void retryLoad()}>
@@ -132,22 +223,31 @@ export function SummaryPage() {
     )
   }
 
-  const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
-  const totalBalance = activeAccounts.reduce((sum, account) => sum + account.cachedBalance, 0)
   const items = workspace.items
-  const activeGoals = workspace.goals.filter((goal) => goal.status === 'active')
-  const allocatedTotal = activeGoals.reduce((sum, goal) => sum + goal.allocatedAmount, 0)
-  const consumptionItems = items.filter((item) => item.kind !== 'goal_deposit')
-  const currentBudgetTotal = consumptionItems.reduce((sum, item) => sum + item.currentBudget, 0)
-  const plannedTotal = workspace.totals.totalPlan
   const period = workspace.period
-  const incomplete = Boolean(period) && !workspace.totals.complete
   const members = workspace.members
+  const completeness = workspace.completeness
+  const separation = workspace.separation
+  const netWorth = workspace.netWorth
+  const netWorthCompleteness = netWorth.completeness
+  const remainingBudget = separation.consumptionPlan - separation.consumptionRealization
+  const monthShort = formatMonthShort(workspace.month)
 
   function ownerLabel(ownerUserId: string | null): string {
     if (!ownerUserId) return 'Bersama'
     const name = members.find((member) => member.userId === ownerUserId)?.name ?? 'Anggota'
     return ownerUserId === me?.user.id ? `${name} (Anda)` : name
+  }
+
+  const uncoveredPeriodParts: string[] = []
+  if (completeness.unreportedCount > 0) {
+    uncoveredPeriodParts.push(`${completeness.unreportedCount} pos belum dilaporkan`)
+  }
+  if (completeness.staleCount > 0) {
+    uncoveredPeriodParts.push(`${completeness.staleCount} laporan perlu diperbarui`)
+  }
+  if (completeness.needsReviewCount > 0) {
+    uncoveredPeriodParts.push(`${completeness.needsReviewCount} laporan perlu ditinjau`)
   }
 
   return (
@@ -165,6 +265,10 @@ export function SummaryPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <Link className="btn" to="/budget">
+            <Icon name="check-square" />
+            {t('Month review', 'Review bulan')}
+          </Link>
           <Link className="btn" to="/pengaturan">
             <Icon name="settings" />
             {t('Settings', 'Pengaturan')}
@@ -189,84 +293,173 @@ export function SummaryPage() {
         </div>
       </div>
 
-      {period && incomplete ? (
-        <div className="banner warn" data-testid="summary-completeness-banner" style={{ marginBottom: 'var(--s4)' }}>
-          <Icon name="clock" />
-          <div>
-            <b>
-              Ringkasan bulan ini belum lengkap: {workspace.totals.unreportedCount} pos belum dilaporkan ·{' '}
-              {workspace.totals.staleCount} laporan perlu diperbarui · {workspace.totals.needsReviewCount}{' '}
-              laporan perlu ditinjau
-            </b>
-            <p className="muted" style={{ fontSize: 13 }}>
-              Pos yang belum dilaporkan tidak dianggap nol. Angka realisasi di bawah hanya menghitung pos yang
-              sudah memiliki laporan atau transaksi detail.
-            </p>
+      {/* Completeness banners come before every aggregate (FR-08). */}
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        {!completeness.complete ? (
+          <div className="banner warn" data-testid="summary-completeness-banner">
+            <Icon name="triangle-alert" />
+            <div>
+              <b>
+                Kelengkapan data:{' '}
+                {completeness.messages.length > 0 ? completeness.messages.join(' · ') : 'Data belum lengkap'}
+              </b>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Total di bawah menggabungkan transaksi detail dan pemakaian yang dilaporkan
+                {completeness.latestReportDate
+                  ? ` (laporan terbaru: ${formatDateShort(completeness.latestReportDate)})`
+                  : ' (belum ada laporan ringkas)'}
+                . Pos belum dilaporkan tidak dianggap Rp0; periode berstatus belum lengkap.
+              </p>
+            </div>
+            <div className="acts">
+              <Link className="btn" to="/catat">
+                Perbarui catatan
+              </Link>
+              <Link className="btn" to="/rekening">
+                Periksa rekening
+              </Link>
+            </div>
           </div>
-          <div className="acts">
-            <Link className="btn" to="/budget">
-              Periksa Budget
-            </Link>
+        ) : (
+          <div
+            className="banner ok"
+            data-testid="summary-complete-banner"
+            style={{ marginBottom: 0 }}
+          >
+            <Icon name="circle-check" />
+            <div>
+              <b>Data {monthLabel} lengkap per {formatDateShort(completeness.asOfDate)}</b>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Semua pos sudah dilaporkan dan terkini, rekening aktif sudah diperiksa, dan rencana setoran
+                tujuan bulan ini sudah terpenuhi atau tidak direncanakan.
+              </p>
+            </div>
           </div>
-        </div>
-      ) : null}
+        )}
 
-      {period?.status === 'closed' ? (
-        <div className="banner ok" data-testid="summary-closed-banner" style={{ marginBottom: 'var(--s4)' }}>
-          <Icon name="lock" />
-          <div>
-            <b>
-              {monthLabel} sudah ditutup (
-              {period.closeCompleteness === 'incomplete' ? 'data belum lengkap' : 'data lengkap'}).
-            </b>
-            <p className="muted" style={{ fontSize: 13 }}>
-              Catatan bulan ini terkunci. Saldo rekening berlanjut ke bulan berikutnya tanpa saldo awal ganda.
-            </p>
+        {period?.status === 'closed' ? (
+          <div className="banner ok" data-testid="summary-closed-banner">
+            <Icon name="lock" />
+            <div>
+              <b>
+                {monthLabel} sudah ditutup (
+                {period.closeCompleteness === 'incomplete' ? 'data belum lengkap' : 'data lengkap'}).
+              </b>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Catatan bulan ini terkunci. Saldo rekening berlanjut ke bulan berikutnya tanpa saldo awal ganda.
+              </p>
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
+      {/* KPI grid: consumption plan vs realization; goal deposits are separated below. */}
       <section className="cols-4" style={{ marginBottom: 'var(--s5)' }}>
-        <article className="kpi">
+        <article className="kpi" data-testid="summary-kpi-initial">
           <span className="lbl">
-            {t('Recorded account balance', 'Saldo rekening tercatat')}{' '}
-            <Icon name="wallet" size="sm" />
+            {t('Initial plan', 'Rencana awal')} <Icon name="calendar" size="sm" />
           </span>
-          <strong className="val">{formatRupiah(totalBalance)}</strong>
+          <strong className="val">{formatRupiah(separation.consumptionInitial)}</strong>
           <span className="sub">
-            {activeAccounts.length} {t('active accounts', 'rekening aktif')}
+            {period
+              ? `Budget konsumsi disepakati ${monthLabel}`
+              : `Belum ada periode budget untuk ${monthLabel}`}
           </span>
         </article>
-        <article className="kpi">
+        <article className="kpi" data-testid="summary-kpi-active">
           <span className="lbl">
-            {t('Monthly budget plan', 'Rencana budget bulan ini')}{' '}
-            <Icon name="sliders-horizontal" size="sm" />
+            {t('Active budget', 'Budget berjalan')} <Icon name="sliders-horizontal" size="sm" />
           </span>
-          <strong className="val">{formatRupiah(plannedTotal)}</strong>
+          <strong className="val">{formatRupiah(separation.consumptionPlan)}</strong>
           <span className="sub">
-            {items.length} {t('categories', 'pos')} · {monthLabel}
+            Konsumsi saja · Setoran tujuan {formatRupiah(separation.goalDepositPlan)} dipisah
           </span>
         </article>
-        <article className="kpi">
+        <article className="kpi" data-testid="summary-kpi-realization">
           <span className="lbl">
-            {t('Goal allocation', 'Alokasi tujuan')} <Icon name="target" size="sm" />
+            {t('Reported realization', 'Realisasi tercatat')} <Icon name="receipt" size="sm" />
           </span>
-          <strong className="val">{formatRupiah(allocatedTotal)}</strong>
+          <strong className="val">{formatRupiah(separation.consumptionRealization)}</strong>
           <span className="sub">
-            {activeGoals.length} {t('active goals', 'tujuan aktif')}
+            {!period
+              ? 'Belum ada periode budget'
+              : !completeness.periodComplete
+                ? `Belum lengkap: ${uncoveredPeriodParts.join(', ') || 'data belum lengkap'}`
+                : 'Termasuk pemakaian yang dilaporkan · Di luar setoran tujuan'}
           </span>
         </article>
-        <article className="kpi ok">
+        <article
+          className={`kpi${remainingBudget >= 0 ? ' ok' : ' danger'}`}
+          data-testid="summary-kpi-remaining"
+        >
           <span className="lbl">
-            {t('Space members', 'Anggota ruang')} <Icon name="users" size="sm" />
+            {t('Remaining vs active', 'Selisih berjalan')} <Icon name="trending-up" size="sm" />
           </span>
-          <strong className="val">{workspace.members.length} / 2</strong>
-          <span className="sub">{t('Shared family access', 'Akses keluarga bersama')}</span>
+          <strong className="val" data-testid="summary-remaining-value">
+            {period ? formatRupiahSigned(remainingBudget) : '—'}
+          </strong>
+          <span className="sub">
+            {completeness.periodComplete
+              ? 'Setoran tujuan dipisah di bawah'
+              : 'Perkiraan sementara; setoran tujuan dipisah di bawah'}
+          </span>
         </article>
       </section>
 
       <div className="cols-2">
         <section className="stack" style={{ alignContent: 'start' }}>
+          <div className="card pad stack" data-testid="summary-attention-card">
+            <div className="sec-head">
+              <div>
+                <h2>{t('Needs attention', 'Perlu perhatian')}</h2>
+                <small className="muted">
+                  {workspace.attention.length > 0
+                    ? `${workspace.attention.length} hal perlu ditindaklanjuti`
+                    : 'Tidak ada pos yang melewati rencana atau belum lengkap'}
+                </small>
+              </div>
+              <Link className="btn ghost" to="/budget">
+                {t('All categories', 'Semua pos')}
+              </Link>
+            </div>
+            {workspace.attention.length === 0 ? (
+              <p className="muted" data-testid="summary-attention-empty">
+                Semua pos sudah dilaporkan dan terkini. Tidak ada pos yang melewati rencana awal maupun budget
+                berjalan, dan semua rekening aktif sudah diperiksa.
+              </p>
+            ) : (
+              <div className="rows">
+                {workspace.attention.map((entry) => {
+                  const meta = ATTENTION_META[entry.kind]
+                  return (
+                    <Link
+                      key={entry.id}
+                      className="row"
+                      to={entry.href}
+                      data-testid="summary-attention-row"
+                      data-kind={entry.kind}
+                    >
+                      <div
+                        className="thumb"
+                        style={{ background: meta.bg, color: meta.color }}
+                      >
+                        <Icon name={meta.icon} />
+                      </div>
+                      <div>
+                        <b>{entry.title}</b>
+                        <small>{entry.detail}</small>
+                      </div>
+                      <span className={`num${entry.severity === 'danger' ? ' neg' : ''}`}>
+                        {entry.amount !== null ? formatRupiah(entry.amount) : '—'}
+                      </span>
+                      <span className={`badge${meta.tone ? ` ${meta.tone}` : ''}`}>{meta.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="card pad stack">
             <div className="sec-head">
               <div>
@@ -359,7 +552,10 @@ export function SummaryPage() {
                       {ACCOUNT_TYPE_LABEL[account.type] ?? account.type} ·{' '}
                       {account.ownerUserId ? ownerLabel(account.ownerUserId) : 'Bersama'} ·{' '}
                       {t('Opening', 'Saldo awal')} {formatRupiah(account.openingBalance)} ·{' '}
-                      {t('effective', 'efektif')} {account.openingDate}
+                      {t('effective', 'efektif')} {account.openingDate} ·{' '}
+                      {account.lastCheckedAt
+                        ? `Cek terakhir ${account.lastCheckedAt}`
+                        : 'Belum pernah dicek'}
                     </small>
                   </div>
                   <span className="num">{formatRupiah(account.cachedBalance)}</span>
@@ -373,13 +569,106 @@ export function SummaryPage() {
         </section>
 
         <section className="stack" style={{ alignContent: 'start' }}>
+          <div className="card pad stack" data-testid="summary-goals-card">
+            <div className="sec-head">
+              <div>
+                <h2>{t('Shared goals progress', 'Progres tujuan bersama')}</h2>
+                <small className="muted">
+                  {workspace.goalCards.length} {t('active goals', 'tujuan aktif')} · Progres hanya dari
+                  alokasi aktual
+                </small>
+              </div>
+              <Link className="btn ghost" to="/tujuan">
+                {t('Manage goals', 'Kelola tujuan')}
+              </Link>
+            </div>
+            {workspace.goalCards.length === 0 ? (
+              <p className="muted" data-testid="summary-goals-empty">
+                {t(
+                  'No shared goals yet. You can add them from the Goals screen.',
+                  'Belum ada tujuan bersama. Kamu bisa menambahkannya lewat layar Tujuan.',
+                )}
+              </p>
+            ) : (
+              <div className="stack-sm">
+                {workspace.goalCards.map((goal) => {
+                  const badge = goalPlanBadge(goal)
+                  const hasTarget = goal.targetAmount !== null && goal.targetAmount > 0
+                  const width = hasTarget
+                    ? Math.max(0, Math.min(100, goal.progressPercent ?? 0))
+                    : 0
+                  const meterClass = goal.hasBackingWarning ? 'warn' : 'ok'
+                  return (
+                    <article
+                      key={goal.id}
+                      className={`bcard${goal.hasBackingWarning ? ' is-over' : ''}`}
+                      style={{ padding: 14 }}
+                      data-testid="summary-goal-row"
+                      data-goal-id={goal.id}
+                    >
+                      <div className="bcard-top">
+                        <div className="bcard-title">
+                          <h3>{goal.name}</h3>
+                          <small className="muted">
+                            Alokasi aktual di{' '}
+                            {goal.backingAccountNames.length > 0
+                              ? goal.backingAccountNames.join(', ')
+                              : 'belum ada rekening'}{' '}
+                            · Diperbarui {formatDateShort(goal.lastUpdatedAt)}
+                          </small>
+                        </div>
+                        <div className="bcard-badges">
+                          <span className={`badge${badge.tone ? ` ${badge.tone}` : ''}`}>
+                            {badge.label}
+                          </span>
+                          {goal.hasBackingWarning ? (
+                            <span className="badge danger">Butuh penyesuaian saldo</span>
+                          ) : null}
+                        </div>
+                      </div>
+                      {hasTarget ? (
+                        <div
+                          className={`meter ${meterClass}`}
+                          style={{ '--w': `${width}%` } as CSSProperties}
+                        >
+                          <i />
+                        </div>
+                      ) : null}
+                      <div className="bcard-foot">
+                        <span className="num">
+                          <b>{formatRupiah(goal.allocatedAmount)}</b> /{' '}
+                          {goal.targetAmount !== null ? formatRupiah(goal.targetAmount) : 'Tanpa target'} ·{' '}
+                          {goal.progressPercent !== null ? `${Math.round(goal.progressPercent)}%` : 'Tanpa target'}
+                        </span>
+                        <span className="muted">
+                          Rencana {monthShort} {formatRupiah(goal.depositPlan.plannedAmount)} · Aktual{' '}
+                          {formatRupiah(goal.depositPlan.actualAllocatedAmount)}
+                          {goal.hasBackingWarning
+                            ? ` · Kurang dukung ${formatRupiah(goal.backingShortfall)}`
+                            : ''}
+                        </span>
+                      </div>
+                      {goalCardInstruction(goal) ? (
+                        <small className="muted">{goalCardInstruction(goal)}</small>
+                      ) : null}
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+            <small className="muted">
+              Alokasi tujuan hanya menandai dana di rekening yang sama; total kekayaan bersih tidak bertambah
+              lagi karena dana tujuan.
+            </small>
+          </div>
+
           <div className="card pad stack" data-testid="summary-realization">
             <div className="sec-head">
               <div>
-                <h2>Realisasi &amp; review bulan ini</h2>
+                <h2>Realisasi &amp; pemisahan dana tujuan</h2>
                 <small className="muted">
                   {period
-                    ? `Rencana awal ${formatRupiah(workspace.totals.consumptionInitial)} · Budget berjalan ${formatRupiah(currentBudgetTotal)}`
+                    ? `Realisasi konsumsi vs rencana setoran ${monthShort}`
                     : 'Belum ada periode budget untuk bulan ini'}
                 </small>
               </div>
@@ -393,25 +682,39 @@ export function SummaryPage() {
                 <div className="bcard-nums">
                   <div>
                     <small>Realisasi konsumsi dilaporkan</small>
-                    <strong>{formatRupiah(workspace.totals.reportedConsumptionRealization)}</strong>
+                    <strong data-testid="summary-consumption-realization">
+                      {formatRupiah(separation.consumptionRealization)}
+                    </strong>
                   </div>
                   <div>
                     <small>Rencana setoran tujuan</small>
-                    <strong>{formatRupiah(workspace.totals.goalDepositPlan)}</strong>
+                    <strong>{formatRupiah(separation.goalDepositPlan)}</strong>
                   </div>
                   <div>
-                    <small>Pemasukan tercatat</small>
-                    <strong>{formatRupiah(workspace.totals.recordedIncome)}</strong>
+                    <small>Aktual setoran tujuan ({monthShort})</small>
+                    <strong className={separation.goalDepositActual > 0 ? 'pos' : ''}>
+                      {formatRupiah(separation.goalDepositActual)}
+                    </strong>
                   </div>
                   <div>
-                    <small>Sisa rencana belum dibagi</small>
-                    <strong
-                      className={workspace.totals.exceedsPlannedIncome ? 'neg' : 'pos'}
-                    >
-                      {formatRupiahSigned(workspace.totals.unallocatedIncome)}
+                    <small>Selisih rencana konsumsi</small>
+                    <strong className={remainingBudget < 0 ? 'neg' : 'pos'}>
+                      {formatRupiahSigned(remainingBudget)}
                     </strong>
                   </div>
                 </div>
+                <small className="muted">
+                  Pemasukan tercatat {formatRupiah(separation.recordedIncome)} · Sisa rencana belum dibagi{' '}
+                  {formatRupiahSigned(separation.unallocatedIncome)}
+                  {separation.fundingGap > 0
+                    ? ` · Kekurangan pendanaan ${formatRupiah(separation.fundingGap)}`
+                    : ''}
+                </small>
+                <small className="muted">
+                  Setoran tujuan (rencana {formatRupiah(separation.goalDepositPlan)}, aktual{' '}
+                  {formatRupiah(separation.goalDepositActual)}) dipisah dari konsumsi dan tidak menambah aset
+                  lagi. Progres tujuan hanya dari alokasi aktif.
+                </small>
                 {workspace.totals.combinedLabel ? (
                   <p className="muted" style={{ fontSize: 13 }}>
                     {workspace.totals.combinedLabel}
@@ -456,53 +759,66 @@ export function SummaryPage() {
             )}
           </div>
 
-          <div className="card pad stack">
-            <div className="sec-head">
+          <div className="card pad stack-sm" data-testid="summary-net-worth-card">
+            <div className="sec-head" style={{ marginBottom: 0 }}>
               <div>
-                <h2>{t('Shared goals', 'Tujuan bersama')}</h2>
+                <h2>{t('Account snapshot', 'Ringkas rekening')}</h2>
                 <small className="muted">
-                  {activeGoals.length} {t('active goals', 'tujuan aktif')}
+                  Kekayaan bersih tercatat (per {formatDateShort(netWorthCompleteness.asOfDate)})
                 </small>
               </div>
-              <Link className="btn ghost" to="/tujuan">
-                {t('Open Goals', 'Buka Tujuan')}
-              </Link>
-            </div>
-            {workspace.goals.length === 0 ? (
-              <p className="muted" data-testid="summary-goals-empty">
-                {t(
-                  'No shared goals yet. You can add them from the Goals screen.',
-                  'Belum ada tujuan bersama. Kamu bisa menambahkannya lewat layar Tujuan.',
-                )}
-              </p>
-            ) : (
-              <div className="rows">
-                {workspace.goals.map((goal) => {
-                  const progress =
-                    goal.targetAmount && goal.targetAmount > 0
-                      ? `${Math.min(100, Math.round((goal.allocatedAmount / goal.targetAmount) * 100))}%`
-                      : 'Tanpa target'
-                  return (
-                    <div className="row" key={goal.id} data-testid="summary-goal-row">
-                      <div className="thumb">
-                        <Icon name="target" />
-                      </div>
-                      <div>
-                        <b>{goal.name}</b>
-                        <small>
-                          {t('Active allocation', 'Alokasi aktif')} ·{' '}
-                          {goal.targetAmount
-                            ? `${t('Target', 'Target')} ${formatRupiah(goal.targetAmount)}`
-                            : t('No target set', 'Target belum ditentukan')}
-                        </small>
-                      </div>
-                      <span className="num">{formatRupiah(goal.allocatedAmount)}</span>
-                      <span className="badge accent">{progress}</span>
-                    </div>
-                  )
-                })}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span
+                  className={`badge${netWorthCompleteness.complete ? ' ok' : ' warn'}`}
+                  data-testid="summary-net-worth-status"
+                >
+                  {netWorthCompleteness.complete ? 'Lengkap' : 'Belum lengkap'}
+                </span>
+                <Link className="btn ghost" to="/rekening">
+                  {t('Details', 'Detail')}
+                </Link>
               </div>
-            )}
+            </div>
+            <div className="bcard-nums">
+              <div>
+                <small>Total rekening kas</small>
+                <strong>{formatRupiah(netWorth.accountsTotal)}</strong>
+              </div>
+              <div>
+                <small>Aset manual nonkas</small>
+                <strong>{formatRupiah(netWorth.manualAssetsTotal)}</strong>
+              </div>
+              <div>
+                <small>Kewajiban tercatat</small>
+                <strong className={netWorth.liabilitiesTotal > 0 ? 'neg' : ''}>
+                  {formatRupiah(-netWorth.liabilitiesTotal)}
+                </strong>
+              </div>
+              <div>
+                <small>Kekayaan bersih tercatat</small>
+                <strong data-testid="summary-net-worth">{formatRupiah(netWorth.netWorth)}</strong>
+              </div>
+            </div>
+            <small className="muted" data-testid="summary-net-worth-note">
+              {netWorthCompleteness.complete
+                ? `Semua rekening aktif sudah diperiksa per ${formatDateShort(netWorthCompleteness.asOfDate)}.`
+                : `${
+                    netWorthCompleteness.uncheckedAccountIds.length
+                  } rekening belum diperiksa${
+                    netWorthCompleteness.uncheckedAccountNames.length > 0
+                      ? ` (${netWorthCompleteness.uncheckedAccountNames.join(', ')})`
+                      : ''
+                  } sejak ${formatDateShort(netWorthCompleteness.asOfDate)}.`}{' '}
+              Nilai aset manual per{' '}
+              {netWorthCompleteness.latestValuationOn
+                ? formatDateShort(netWorthCompleteness.latestValuationOn)
+                : 'belum ada aset'}{' '}
+              · kewajiban diperbarui{' '}
+              {netWorthCompleteness.latestLiabilityUpdateOn
+                ? formatDateShort(netWorthCompleteness.latestLiabilityUpdateOn)
+                : 'belum ada kewajiban'}
+              . Saldo mentah bukan nilai pasar realtime dan tidak ditampilkan sebagai uang aman dibelanjakan.
+            </small>
           </div>
 
           <div className="card pad stack">

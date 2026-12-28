@@ -6,19 +6,19 @@ Repo ini dibangun bertahap mengikuti `docs/DEV_PLAN_AzBudget.md` (8 phase, Phase
 
 ## Status
 
-**Phase 0, Phase 1, Phase 2, dan Phase 3 selesai.** Login Google, ruang keluarga dua anggota, undangan, onboarding, Budget bulanan, pendanaan, pencatatan detail/ringkas, Riwayat, review/tutup bulan, Ringkasan nyata, dan Pengaturan dasar sudah berjalan; fitur tujuan, rekening, dan aset/kewajiban ada di phase berikutnya.
+**Phase 0, Phase 1, Phase 2, Phase 3, dan Phase 4 selesai.** Login Google, ruang keluarga dua anggota, undangan, onboarding, Budget bulanan, pendanaan, pencatatan detail/ringkas, Riwayat, review/tutup bulan, rekening, tujuan, aset/kewajiban manual, Ringkasan nyata, dan Pengaturan dasar sudah berjalan.
 
 - Landing publik, halaman onboarding 4 langkah, halaman undangan, Ringkasan keluarga, dan Pengaturan memakai basis desain Leon di 1440 px dan 390 px, tema terang dan gelap.
 - Login Google OIDC (state, nonce, PKCE S256, verifikasi ID token via JWKS) dengan sesi cookie `HttpOnly` yang disimpan sebagai hash di tabel D1 `sessions`.
 - Ruang keluarga maksimal dua anggota aktif; undangan sekali pakai berlaku 48 jam, bisa dibatasi email, dan dapat dicabut owner. Anggota yang dicabut kehilangan akses pada permintaan berikutnya.
 - Onboarding membuat ruang keluarga, rekening bersaldo awal, pos budget bulan berjalan, tujuan beserta alokasi awal, dan undangan opsional dalam satu batch D1, tanpa data contoh.
-- API `/api/health` berjalan di Hono dalam satu Cloudflare Worker bersama TanStack Start; `/api/health` melaporkan `phase: 3`.
+- API `/api/health` berjalan di Hono dalam satu Cloudflare Worker bersama TanStack Start; `/api/health` melaporkan `phase: 4`.
 - Phase 1 menyediakan kontrak Zod, format Rupiah, mesin aturan murni di `src/domain`, migrasi D1 `migrations/0001_init.sql`, query ber-scope `household_id`, dan service transaksi atomik (transfer, transaksi detail, laporan ringkas/kantong, alokasi tujuan, aset, kewajiban, impor cadangan).
 - Binding D1, KV, R2, Queue, dan Cron sudah terkonfigurasi di `wrangler.jsonc` (masih placeholder lokal).
 - Phase 3 menghadirkan periode budget bulanan dan salin bulan sebelumnya, pos budget dengan revisi dan peringatan, pendanaan dari transfer/pemasukan baru/dana eksternal tanpa mengubah budget, transaksi detail dan transfer, laporan ringkas total kumulatif serta sisa kantong dengan pratinjau dan blokir negatif, Riwayat dengan filter, review bulanan, tutup/buka ulang bulan, dan Ringkasan yang jujur soal data belum lengkap.
-- Rute Tujuan dan Rekening & Aset masih placeholder Phase 4.
+- Phase 4 menghadirkan rekening lengkap dengan tambah/ubah, cek saldo dan pratinjau selisih, koreksi, pengeluaran hilang, serta blokir arsip bila masih mendukung tujuan atau bersaldo; tujuan bersama dengan target opsional, rencana setoran, alokasi/lepas/pakai dana, peringatan kekurangan dukungan saldo, dan progres hanya dari alokasi aktif; aset nonkas dan kewajiban manual bertanggal dengan riwayat nilai, beli dari kas, pinjam, snapshot kewajiban, dan pembayaran pokok plus biaya terpisah; Ringkasan keluarga dengan banner kelengkapan sebelum total, KPI rencana awal/budget berjalan/realisasi/selisih, pemisahan konsumsi dan setoran tujuan, daftar perlu perhatian, kartu progres tujuan, serta kekayaan bersih tercatat bertanggal sumber.
 
-Rincian hasil ada di `docs/PHASE_0_VERIFICATION.md`, `docs/PHASE_1_VERIFICATION.md`, `docs/PHASE_2_VERIFICATION.md`, dan `docs/PHASE_3_VERIFICATION.md`.
+Rincian hasil ada di `docs/PHASE_0_VERIFICATION.md`, `docs/PHASE_1_VERIFICATION.md`, `docs/PHASE_2_VERIFICATION.md`, `docs/PHASE_3_VERIFICATION.md`, dan `docs/PHASE_4_VERIFICATION.md`.
 
 ## Stack
 
@@ -73,8 +73,8 @@ Rahasia tidak pernah ditulis di repo. Untuk lokal, `.dev.vars` (gitignored) beri
 | `bun run preview:build` | Build lalu preview |
 | `bun run lint` | ESLint |
 | `bun run typecheck` | Generate route tree (`tsr generate`) lalu `tsc --noEmit` |
-| `bun test tests` | Unit, property, dan integrasi D1 + test Worker (Hono, OIDC, undangan, onboarding, budget/pendanaan/transaksi/laporan ringkas, Queue, Cron) |
-| `bun run test:e2e` | Build lalu E2E Playwright Phase 2 dan 3 terhadap preview Worker (login palsu, onboarding, undangan, Budget, Catat, Riwayat, Ringkasan, Pengaturan, mobile 390 px) |
+| `bun test tests` | Unit, property, dan integrasi D1 + test Worker (Hono, OIDC, undangan, onboarding, budget/pendanaan/transaksi/laporan ringkas, rekening, tujuan, aset/kewajiban, Ringkasan, Queue, Cron) |
+| `bun run test:e2e` | Build lalu E2E Playwright Phase 2, 3, dan 4 terhadap preview Worker (login palsu, onboarding, undangan, Budget, Catat, Riwayat, Rekening, Tujuan, Ringkasan, Pengaturan, mobile 390 px) |
 | `bun run check` | Lint + typecheck + unit test |
 | `bun run deploy:check` | Build lalu `wrangler deploy --dry-run` |
 | `bun run deploy` | Build lalu deploy (butuh kredensial Cloudflare; belum dipakai) |
@@ -102,7 +102,7 @@ src/
   domain/                # mesin aturan uang murni (budget, ringkas, kantong, tujuan, aset, kewajiban)
   shared/                # kontrak Zod (termasuk auth.ts), konstanta, error, kalender, format Rupiah
   routes/                # Rute TanStack: /, /onboarding, /auth/error, /invite/$token, /budget, /catat, /riwayat, /tujuan, /rekening, /pengaturan
-  components/            # AppShell, PublicNav, landing, onboarding, invite, Budget, Catat, Riwayat, Ringkasan, Pengaturan, toggle tema/bahasa, modal, toast
+  components/            # AppShell, PublicNav, landing, onboarding, invite, Budget, Catat, Riwayat, Rekening, Tujuan, Ringkasan, Pengaturan, toggle tema/bahasa, modal, toast
   lib/                   # api client, theme, i18n, navigation, runtime, people, timezones, cx
   styles/                # tokens.css, components.css, app.css, landing.css (dari mockup) + shell.css, index.css
 public/
@@ -110,8 +110,8 @@ public/
 migrations/              # migrasi SQL D1 (0001_init.sql: 26 tabel + index + trigger; 0002_rate_limits.sql)
 scripts/                 # preview + provider Google palsu, adapter D1 Bun, KV memori, build sprite, capture screenshot
 tests/                   # unit, property, fixture, integrasi D1 + worker test (auth, undangan, onboarding)
-e2e/                     # E2E Playwright Phase 2 dan 3 terhadap preview Worker
-docs/                    # rencana pengembangan, sumber desain, verifikasi Phase 0/1/2/3
+e2e/                     # E2E Playwright Phase 2, 3, dan 4 terhadap preview Worker
+docs/                    # rencana pengembangan, sumber desain, verifikasi Phase 0/1/2/3/4
 .github/workflows/ci.yml # CI: lint, typecheck, unit, build, dry-run, E2E Playwright
 ```
 

@@ -1,9 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { PhasePlaceholder } from '@/components/phase-placeholder'
+import { AccountsPage } from '@/components/accounts-page'
 
 export const Route = createFileRoute('/rekening')({
-  head: () => ({ meta: [{ title: 'AzBudget — Rekening & Aset' }] }),
-  component: () => (
-    <PhasePlaceholder icon="wallet" titleEn="Accounts & Assets" titleId="Rekening & Aset" />
-  ),
+  head: () => ({ meta: [{ title: 'AzBudget — Rekening, Aset & Kewajiban' }] }),
+  component: AccountsPage,
 })

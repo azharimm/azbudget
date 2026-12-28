@@ -58,6 +58,23 @@ export function serializeResult(result: unknown): string {
   return JSON.stringify(result)
 }
 
+/**
+ * Guarded batch returned zero changes: either the same operation already
+ * committed (return its stored result) or the optimistic guard lost a race.
+ */
+export async function conflictOrReplay<T>(
+  db: Db,
+  householdId: string,
+  operationId: string,
+): Promise<T> {
+  const stored = await replaySyncOperation<T>(db, householdId, operationId)
+  if (stored) return stored
+  throw new AppError('CONFLICT', 'Data sudah berubah di perangkat lain', {
+    operationId,
+    server: null,
+  })
+}
+
 /** SQL predicate preventing any write once this operation id has been recorded. */
 export const SYNC_GUARD_SQL =
   'NOT EXISTS (SELECT 1 FROM sync_operations WHERE household_id = ? AND operation_id = ?)'
