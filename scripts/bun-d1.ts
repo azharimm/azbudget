@@ -92,10 +92,28 @@ class BunSqliteStatement {
       meta: emptyMeta(0),
     }
   }
+
+  /**
+   * D1 `raw()` returns rows as arrays of values (used by drizzle-orm's D1
+   * session). Optional `columnNames` prepends the header row like D1 does.
+   */
+  async raw<T = unknown>(options?: { columnNames?: boolean }): Promise<T> {
+    const stmt = this.sqlite.prepare(this.sql)
+    const rows = stmt.values(...this.params) as unknown[][]
+    if (!options?.columnNames) return rows as T
+    const columns = stmt.columnNames as string[]
+    return [columns, ...rows] as T
+  }
 }
 
 class BunSqliteD1 {
   private readonly db: Database
+  /**
+   * D1 serializes transactions on a database. A single SQLite connection
+   * cannot open two transactions at once, so concurrent `batch()` calls
+   * (e.g. AC-17 allocation race tests) are queued here to match D1 semantics.
+   */
+  private batchChain: Promise<void> = Promise.resolve()
 
   constructor(location: string) {
     this.db = new Database(location)
@@ -107,25 +125,33 @@ class BunSqliteD1 {
   }
 
   async batch<T = unknown>(statements: BunSqliteStatement[]) {
-    const results: Array<{ success: boolean; results: T[]; meta: D1Meta }> = []
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      for (const statement of statements) {
-        // D1 batch returns rows for SELECT/WITH/PRAGMA statements and write metadata otherwise.
-        results.push(
-          (await statement.asBatchResult<T>()) as {
-            success: boolean
-            results: T[]
-            meta: D1Meta
-          },
-        )
+    const run = async () => {
+      const results: Array<{ success: boolean; results: T[]; meta: D1Meta }> = []
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        for (const statement of statements) {
+          // D1 batch returns rows for SELECT/WITH/PRAGMA statements and write metadata otherwise.
+          results.push(
+            (await statement.asBatchResult<T>()) as {
+              success: boolean
+              results: T[]
+              meta: D1Meta
+            },
+          )
+        }
+        this.db.exec('COMMIT')
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
       }
-      this.db.exec('COMMIT')
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
+      return results
     }
-    return results
+    const next = this.batchChain.then(run, run)
+    this.batchChain = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
   }
 
   async exec(sql: string) {

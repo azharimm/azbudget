@@ -4,7 +4,7 @@ import type { AppEnv } from './env'
 
 /**
  * Hono API mounted at `/api/*` on the same Worker as the TanStack Start app.
- * Phase 0 exposes only a health probe; feature routes arrive in later phases.
+ * Phase 1 exposes only a health probe; feature routes arrive in later phases.
  */
 export const app = new Hono<{ Bindings: AppEnv }>().basePath('/api')
 
@@ -18,7 +18,7 @@ app.get('/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 0,
+    phase: 1,
     time: new Date().toISOString(),
   }),
 )

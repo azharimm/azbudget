@@ -169,7 +169,7 @@ describe('Worker API and SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(0)
+    expect(body.phase).toBe(1)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)

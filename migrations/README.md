@@ -1,9 +1,12 @@
 # Migrations
 
-D1 SQL migrations will live in this folder (`0001_*.sql`, ...).
+D1 SQL migrations live in this folder (`0001_*.sql`, ...).
 
-Phase 0 sets up Wrangler's D1 binding with `migrations_dir: "migrations"` and
-Drizzle Kit (`drizzle.config.ts`), but intentionally contains no business tables.
-Phase 1 adds the money schema to `src/server/db/schema.ts`, generates the first
-migration with `bun run db:generate`, and applies it locally with
-`bun run db:migrate:local`.
+Phase 1 generated `0001_init.sql` from `src/server/db/schema.ts` with Drizzle Kit
+and appended the custom triggers (`goal_allocations_capacity_insert/update`,
+`event_entries_pocket_isolation_insert`, `household_members_max_two_insert/update`).
+`meta/_journal.json` and `meta/0001_snapshot.json` keep Drizzle Kit in sync; a
+subsequent `bun run db:generate` reports no schema changes.
+
+Apply locally with `bun run db:migrate:local` (Wrangler D1 `--local`). Never edit
+an applied migration in place; add a new numbered migration instead.
