@@ -3,14 +3,17 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { AuditTrailPanel, EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { Modal } from '@/components/ui/modal'
+import { useSession } from '@/components/providers/session-provider'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
 import {
   EVENT_KIND_ICON,
   EVENT_KIND_LABEL,
   EVENT_STATUS_LABEL,
 } from '@/components/phase3-labels'
-import { apiFetch, errorMessage } from '@/lib/api'
+import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { formatDateShort } from '@/lib/format-date'
+import { applyOutboxToHistory } from '@/lib/provisional'
 import { formatRupiah, formatRupiahSigned, parseRupiah } from '@/shared/format'
 import {
   freshOperationId,
@@ -107,6 +110,15 @@ export function HistoryPanel({
   onChanged,
 }: HistoryPanelProps) {
   const { show } = useToast()
+  const { me } = useSession()
+  const {
+    isOnline,
+    outbox,
+    saveSnapshot,
+    loadSnapshot,
+    snapshotsTick,
+    markOfflineFromNetworkError,
+  } = useSync()
   const [search, setSearch] = useState('')
   const [month, setMonth] = useState(initialMonth ?? '')
   const [accountId, setAccountId] = useState('')
@@ -135,22 +147,50 @@ export function HistoryPanel({
       if (status) params.set('status', status)
     }
     params.set('limit', compact ? '6' : '200')
+    const hasFilter = Boolean(search.trim() || month || accountId || budgetItemId || createdBy || kind || status)
     apiFetch<HistoryResponse>(`/api/history?${params.toString()}`)
       .then((response) => {
         if (!active) return
         setData(response)
+        if (!hasFilter && !compact) {
+          void saveSnapshot('history', response)
+        }
         setError(null)
         setLoading(false)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const cached = await loadSnapshot('history')
+          if (cached && active) {
+            setData(cached.data)
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
         setError(errorMessage(err))
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [search, month, accountId, budgetItemId, createdBy, kind, status, compact, tick])
+  }, [
+    search,
+    month,
+    accountId,
+    budgetItemId,
+    createdBy,
+    kind,
+    status,
+    compact,
+    tick,
+    snapshotsTick,
+    saveSnapshot,
+    loadSnapshot,
+    markOfflineFromNetworkError,
+  ])
 
   function handleChanged(message: string) {
     show(message, 'circle-check')
@@ -169,7 +209,10 @@ export function HistoryPanel({
     setStatus('')
   }
 
-  const events = data?.events ?? []
+  const mergedData = data
+    ? applyOutboxToHistory(data, outbox, me?.user.id ?? 'local', me?.user.name ?? 'Anda')
+    : null
+  const events = mergedData?.events ?? []
 
   return (
     <section className="card pad stack" data-testid="history-panel">
@@ -338,6 +381,7 @@ export function HistoryPanel({
             <HistoryRow
               key={event.id}
               event={event}
+              isOnline={isOnline}
               onEdit={() => setModal({ kind: 'edit', event })}
               onDelete={() => setModal({ kind: 'delete', event })}
               onAudit={() => setModal({ kind: 'audit', event })}
@@ -387,26 +431,31 @@ function eventDisplayAmount(event: HistoryEventView): number {
 
 function HistoryRow({
   event,
+  isOnline,
   onEdit,
   onDelete,
   onAudit,
 }: {
   event: HistoryEventView
+  isOnline: boolean
   onEdit: () => void
   onDelete: () => void
   onAudit: () => void
 }) {
+  const isPending = event.id.startsWith('pending:')
   const amount = eventDisplayAmount(event)
   const voided = event.status === 'void'
-  const thumbStyle = voided
-    ? { background: 'var(--rail)', color: 'var(--ink-mute)' }
-    : event.status === 'scheduled'
-      ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
-      : event.kind === 'transfer'
-        ? { background: 'var(--info-soft)', color: 'var(--info)' }
-        : event.kind === 'income' || event.kind === 'refund'
-          ? { background: 'var(--ok-soft)', color: 'var(--ok)' }
-          : undefined
+  const thumbStyle = isPending
+    ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+    : voided
+      ? { background: 'var(--rail)', color: 'var(--ink-mute)' }
+      : event.status === 'scheduled'
+        ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
+        : event.kind === 'transfer'
+          ? { background: 'var(--info-soft)', color: 'var(--info)' }
+          : event.kind === 'income' || event.kind === 'refund'
+            ? { background: 'var(--ok-soft)', color: 'var(--ok)' }
+            : undefined
 
   const title =
     event.description.trim() ||
@@ -426,7 +475,7 @@ function HistoryRow({
   return (
     <div className="row" data-testid="history-row" data-event-id={event.id} data-event-kind={event.kind}>
       <div className="thumb" style={thumbStyle}>
-        <Icon name={EVENT_KIND_ICON[event.kind] ?? 'receipt'} />
+        <Icon name={isPending ? 'clock' : (EVENT_KIND_ICON[event.kind] ?? 'receipt')} />
       </div>
       <div style={{ minWidth: 0 }}>
         <b title={title}>{title}</b>
@@ -438,12 +487,18 @@ function HistoryRow({
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <span
           className={
-            event.status === 'posted' ? 'badge ok' : event.status === 'scheduled' ? 'badge warn' : 'badge danger'
+            isPending
+              ? 'badge warn'
+              : event.status === 'posted'
+                ? 'badge ok'
+                : event.status === 'scheduled'
+                  ? 'badge warn'
+                  : 'badge danger'
           }
         >
-          {EVENT_STATUS_LABEL[event.status] ?? event.status}
+          {isPending ? 'Menunggu sinkronisasi' : (EVENT_STATUS_LABEL[event.status] ?? event.status)}
         </span>
-        {event.editable ? (
+        {event.editable && isOnline ? (
           <button
             type="button"
             className="btn ghost"
@@ -455,7 +510,7 @@ function HistoryRow({
             Ubah
           </button>
         ) : null}
-        {event.deletable ? (
+        {event.deletable && isOnline ? (
           <button
             type="button"
             className="btn ghost"

@@ -27,9 +27,9 @@ export interface ApiFetchOptions extends Omit<RequestInit, 'body'> {
 
 export const SESSION_INVALID_EVENT = 'azbudget:session-invalid'
 
-function dispatchSessionInvalid(): void {
+function dispatchSessionInvalid(code: string): void {
   if (typeof window === 'undefined') return
-  window.dispatchEvent(new Event(SESSION_INVALID_EVENT))
+  window.dispatchEvent(new CustomEvent(SESSION_INVALID_EVENT, { detail: { code } }))
 }
 
 /** Fetch wrapper for the same-origin Worker API with the shared error envelope. */
@@ -71,7 +71,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       envelope?.details ?? {},
     )
     if (response.status === 401 && (code === 'UNAUTHENTICATED' || code === 'SESSION_EXPIRED')) {
-      dispatchSessionInvalid()
+      dispatchSessionInvalid(code)
     }
     throw apiError
   }

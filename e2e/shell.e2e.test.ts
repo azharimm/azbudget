@@ -11,7 +11,7 @@
  */
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -133,6 +133,7 @@ interface PageOptions {
   hasTouch?: boolean
   storageState?: BrowserContextOptions['storageState']
   permissions?: string[]
+  allowOfflineConsole?: boolean
 }
 
 /** Opens a fresh context/page, runs the body, and fails on uncaught browser errors. */
@@ -155,6 +156,7 @@ async function withPage(
   page.on('console', (message) => {
     if (message.type() !== 'error') return
     const text = message.text()
+    if (options.allowOfflineConsole && /ERR_INTERNET_DISCONNECTED/u.test(text)) return
     if (!IGNORED_CONSOLE.some((pattern) => pattern.test(text))) errors.push(text)
   })
   page.on('pageerror', (error) => errors.push(error.message))
@@ -293,7 +295,7 @@ describe('Worker API and public SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(5)
+    expect(body.phase).toBe(6)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)
@@ -729,7 +731,7 @@ describe('Partner invitation, shared workspace and member management', () => {
       expect(privacyText).toContain('Tidak ada tautan publik untuk melihat dashboard keuangan.')
       expect(privacyText).toContain('Belum ada klaim E2EE')
       expect(privacyText).toContain('tidak membaca Sheets, Drive, atau Keep')
-      expect(privacyText).toContain('Ekspor/impor cadangan berversi')
+      expect(privacyText).toContain('Ekspor JSON/CSV berversi')
 
       await page.locator('#set-name').fill('Dimas P.')
       await page.locator('[data-testid="save-profile"]').click()
@@ -3501,5 +3503,400 @@ describe('Phase 5 monthly review, close/reopen, copy next month and per-entity a
         })
       },
     )
+  })
+})
+
+describe('Phase 6 PWA, offline queue, conflict resolution, backup export/import and space deletion', () => {
+  async function api<T>(
+    page: Page,
+    pathName: string,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<{ status: number; body: T }> {
+    const result = await page.evaluate(
+      async ({ pathName: target, init: requestInit }) => {
+        const response = await fetch(target, {
+          method: requestInit.method ?? 'GET',
+          headers:
+            requestInit.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: requestInit.body !== undefined ? JSON.stringify(requestInit.body) : undefined,
+        })
+        const text = await response.text()
+        let body: unknown
+        try {
+          body = text ? JSON.parse(text) : null
+        } catch {
+          body = text
+        }
+        return { status: response.status, body }
+      },
+      { pathName, init },
+    )
+    return result as { status: number; body: T }
+  }
+
+  test('PWA manifest + SW shell cache (no /api/* caching), AC-24 offline sync, AC-12 conflict, AC-25 multi-tab logout, AC-28/AC-29 backup & delete space', async () => {
+    // 0. Manifest endpoint is valid and served as application/manifest+json.
+    const manifestRes = await fetch(`${BASE}/manifest.webmanifest`)
+    expect(manifestRes.status).toBe(200)
+    const manifest = (await manifestRes.json()) as { name: string; display: string; start_url: string }
+    expect(manifest.name).toBe('AzBudget')
+    expect(manifest.display).toBe('standalone')
+    expect(manifest.start_url).toBe('/')
+
+    let sixthStorage: BrowserContextOptions['storageState']
+    let seventhStorage: BrowserContextOptions['storageState']
+    let sixthInviteToken = ''
+
+    // 1. Account fifth signs in and completes onboarding with detail + summary_total + goal.
+    await withPage({ width: 1440, height: 900 }, async (page, context) => {
+      await page.goto(`${BASE}/onboarding`, { waitUntil: 'networkidle' })
+      await signInWithGoogle(page, ACCOUNT.fifth)
+      await page.locator('[data-testid="onboarding-wizard"]').waitFor({ timeout: 20_000 })
+
+      await page.locator('#ob-name').fill('Keluarga Phase 6')
+      await page.locator('#ob-invite-email').fill('seventh@example.test')
+      await page.locator('[data-testid="onboarding-next"]').click()
+      await page.locator('[data-testid="onboarding-step-panel-2"]').waitFor()
+
+      const account0 = page.locator('[data-testid="account-row-0"]')
+      await account0.locator('input').nth(0).fill('Bank Utama')
+      await account0.locator('input').nth(1).fill('10000000')
+      await page.locator('[data-testid="onboarding-next"]').click()
+      await page.locator('[data-testid="onboarding-step-panel-3"]').waitFor()
+
+      const addBudget = page.locator('[data-testid="add-budget-item"]')
+      await addBudget.click()
+      const row0 = page.locator('[data-testid="budget-row-0"]')
+      await row0.locator('input').nth(0).fill('Transportasi')
+      await row0.locator('input').nth(1).fill('500000')
+      await row0.locator('select').nth(2).selectOption('detail')
+
+      await addBudget.click()
+      const row1 = page.locator('[data-testid="budget-row-1"]')
+      await row1.locator('input').nth(0).fill('Belanja Dapur')
+      await row1.locator('input').nth(1).fill('1500000')
+      await row1.locator('select').nth(2).selectOption('summary_total')
+
+      await page.locator('[data-testid="onboarding-next"]').click()
+      await page.locator('[data-testid="onboarding-step-panel-4"]').waitFor()
+
+      await page.locator('[data-testid="add-goal"]').click()
+      const goal0 = page.locator('[data-testid="goal-row-0"]')
+      await goal0.locator('input').nth(0).fill('Dana Rumah')
+      await goal0.locator('input').nth(1).fill('20000000')
+      await goal0.locator('select').nth(0).selectOption({ index: 1 })
+      await goal0.locator('input').nth(2).fill('2000000')
+
+      await page.locator('[data-testid="onboarding-finish"]').click()
+      await page.locator('[data-testid="onboarding-success"]').waitFor({ timeout: 20_000 })
+      const inviteUrl = await page.locator('[data-testid="invite-url"]').inputValue()
+      sixthInviteToken = tokenFromInviteUrl(inviteUrl)
+
+      await page.locator('[data-testid="open-summary"]').click()
+      await page.waitForURL((url) => new URL(url).pathname === '/')
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+
+      // Verify Service Worker becomes active and never caches /api/*.
+      await waitUntil(async () => {
+        return page.evaluate(async () => {
+          if (!('serviceWorker' in navigator)) return false
+          const reg = await navigator.serviceWorker.ready
+          return Boolean(reg.active)
+        })
+      }, 'service worker active')
+      const cachedApiKeys = await page.evaluate(async () => {
+        const names = await caches.keys()
+        const urls: string[] = []
+        for (const name of names) {
+          const cache = await caches.open(name)
+          const reqs = await cache.keys()
+          for (const req of reqs) urls.push(req.url)
+        }
+        return urls.filter((u) => u.includes('/api/'))
+      })
+      expect(cachedApiKeys).toEqual([])
+
+      sixthStorage = await context.storageState()
+    })
+
+    // 2. Partner (seventh) accepts invite.
+    await withPage({ width: 1440, height: 900 }, async (page, context) => {
+      await page.goto(`${BASE}/invite/${encodeURIComponent(sixthInviteToken)}`, {
+        waitUntil: 'networkidle',
+      })
+      await page.locator('[data-testid="invite-card"]').waitFor()
+      await signInWithGoogle(
+        page,
+        ACCOUNT.seventh,
+        page.locator('[data-testid="invite-card"] [data-testid="google-signin"]'),
+      )
+      await page.locator('[data-testid="accept-invite"]').click()
+      await page.waitForURL((url) => new URL(url).pathname === '/')
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      seventhStorage = await context.storageState()
+    })
+
+    // 3. AC-24: Offline detail entry, reload offline, provisional summary, reconnect & sync once.
+    await withPage(
+      { width: 1440, height: 900, storageState: sixthStorage, allowOfflineConsole: true },
+      async (page, context) => {
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      await waitUntil(async () => {
+        return page.evaluate(async () => {
+          if (!('serviceWorker' in navigator)) return false
+          const reg = await navigator.serviceWorker.ready
+          return Boolean(reg.active)
+        })
+      }, 'service worker ready before offline test')
+      await page.reload({ waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      await page.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await waitForText(page.locator('[data-testid="catat-online-chip"]'), 'Tersinkron')
+
+      // Go offline.
+      await context.setOffline(true)
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+      await waitForText(page.locator('[data-testid="catat-online-chip"]'), 'Offline')
+
+      // Transfer & adjustment are locked while offline.
+      await page.locator('[data-testid="mode-transfer"]').click()
+      await page.locator('[data-testid="transfer-offline-locked"]').waitFor()
+      expect(await page.locator('[data-testid="transfer-submit"]').isDisabled()).toBe(true)
+
+      await page.locator('[data-testid="mode-detail"]').click()
+      await page.locator('[data-testid="tx-kind-adjustment"]').click()
+      await page.locator('[data-testid="tx-offline-locked"]').waitFor()
+      expect(await page.locator('[data-testid="tx-submit"]').isDisabled()).toBe(true)
+
+      // Record detail expense offline -> saved to IDB outbox.
+      await page.locator('[data-testid="tx-kind-expense"]').click()
+      await page.locator('[data-testid="tx-item"]').selectOption({ index: 1 })
+      await page.locator('[data-testid="tx-amount"]').fill('100000')
+      await page.locator('[data-testid="tx-description"]').fill('Bensin offline AC-24')
+      await page.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(page, 'Tersimpan di perangkat')
+      await page.locator('[data-testid="local-outbox-card"]').waitFor()
+      await waitForText(page.locator('[data-testid="catat-online-chip"]'), 'Offline · 1 menunggu sinkron')
+
+      // Reload /catat while still offline (SW + cached session + IDB outbox intact).
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('[data-testid="local-outbox-card"]').waitFor({ timeout: 20_000 })
+
+      // Navigate to / offline -> provisional realization & offline banner visible.
+      await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-testid="offline-banner"]').waitFor({ timeout: 20_000 })
+      await waitForText(page.locator('[data-testid="summary-kpi-realization"]'), '*Sementara')
+
+      // Reconnect -> outbox drains once and server reflects single Rp100.000 deduction.
+      await context.setOffline(false)
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await waitForText(page.locator('[data-testid="summary-sync-chip"]'), 'Tersinkron', 12_000)
+
+      await waitUntil(async () => {
+        const res = await api<HouseholdSummaryView>(page, '/api/summary')
+        return res.body.separation.consumptionRealization === 100_000
+      }, 'synced realization equals 100000 once')
+      const summaryAfter = await api<HouseholdSummaryView>(page, '/api/summary')
+      expect(summaryAfter.body.accounts[0]?.cachedBalance).toBe(9_900_000)
+    })
+
+    // 4. AC-12: Two-device conflict via offline summary report & combined resolution.
+    await withPage(
+      { width: 1440, height: 900, storageState: sixthStorage, allowOfflineConsole: true },
+      async (page, context) => {
+      await page.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-total-form"]').waitFor({ timeout: 20_000 })
+      await waitForText(page.locator('[data-testid="catat-online-chip"]'), 'Tersinkron')
+
+      // Device A goes offline and queues 880.000 at baseRevision 0.
+      await context.setOffline(true)
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+      await page.locator('[data-testid="summary-total-amount"]').fill('880000')
+      await page.locator('[data-testid="summary-total-save"]').click()
+      await waitForToast(page, 'antrean lokal')
+      await page.locator('[data-testid="local-outbox-card"]').waitFor()
+
+      // Device B (partner) saves 850.000 online at baseRevision 0 -> server advances to v1.
+      await withPage({ width: 1440, height: 900, storageState: seventhStorage }, async (partnerPage) => {
+        await partnerPage.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+        await partnerPage.locator('[data-testid="summary-total-form"]').waitFor({ timeout: 20_000 })
+        await partnerPage.locator('[data-testid="summary-total-amount"]').fill('850000')
+        await partnerPage.locator('[data-testid="summary-total-save"]').click()
+        await waitForToast(partnerPage, 'Laporan ringkas tersimpan')
+      })
+
+      // Device A comes back online -> conflict detected side-by-side without silent overwrite.
+      await context.setOffline(false)
+      await page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await page.locator('[data-testid="conflict-list"]').waitFor({ timeout: 15_000 })
+      const conflictText = (await page.locator('[data-testid="conflict-list"]').textContent()) ?? ''
+      expect(conflictText).toContain('Rp880.000')
+      expect(conflictText).toContain('Rp850.000')
+
+      // Resolve with combined number Rp910.000.
+      await page.locator('[data-testid="conflict-custom-input"]').fill('910000')
+      await page.locator('[data-testid="conflict-save-custom"]').click()
+      await waitForToast(page, 'Pembaruan disimpan sebagai revisi baru')
+      await waitUntil(
+        async () => (await page.locator('[data-testid="conflict-list"]').count()) === 0,
+        'conflict resolved',
+      )
+
+      const summaryAfterConflict = await api<HouseholdSummaryView>(page, '/api/summary')
+      const dapur = summaryAfterConflict.body.items.find((i) => i.name === 'Belanja Dapur')
+      expect(dapur?.realization).toBe(910_000)
+      expect(dapur?.reportRevision).toBe(2)
+    })
+
+    // 5. AC-25: Multi-tab logout with pending drafts + account switch isolation.
+    await withPage(
+      { width: 1440, height: 900, storageState: sixthStorage, allowOfflineConsole: true },
+      async (tab1, context) => {
+      const tab2 = await context.newPage()
+      await tab1.goto(`${BASE}/pengaturan`, { waitUntil: 'networkidle' })
+      await tab1.locator('[data-testid="settings-page"]').waitFor({ timeout: 20_000 })
+      await waitUntil(async () => {
+        return tab1.evaluate(async () => {
+          if (!('serviceWorker' in navigator)) return false
+          const reg = await navigator.serviceWorker.ready
+          return Boolean(reg.active)
+        })
+      }, 'service worker ready for tab1')
+      await tab1.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await tab1.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await tab2.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await tab2.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+
+      // Go offline and queue a draft on tab1.
+      await context.setOffline(true)
+      await tab1.evaluate(() => window.dispatchEvent(new Event('offline')))
+      await tab1.locator('[data-testid="tx-item"]').selectOption({ index: 1 })
+      await tab1.locator('[data-testid="tx-amount"]').fill('45000')
+      await tab1.locator('[data-testid="tx-description"]').fill('Draf rahasia tab1')
+      await tab1.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(tab1, 'Tersimpan di perangkat')
+
+      // Open Pengaturan -> click logout -> logout-pending-modal appears.
+      await tab1.goto(`${BASE}/pengaturan`, { waitUntil: 'domcontentloaded' })
+      await tab1.locator('[data-testid="logout-button"]').waitFor({ timeout: 20_000 })
+      await tab1.locator('[data-testid="logout-button"]').click()
+      await tab1.locator('[data-testid="logout-pending-modal"]').waitFor()
+
+      // Export pending JSON works while modal is open.
+      const downloadPromise = tab1.waitForEvent('download')
+      await tab1.locator('[data-testid="logout-export-pending"]').click()
+      const pendingDownload = await downloadPromise
+      expect(pendingDownload.suggestedFilename()).toBe('azbudget-pending-drafts.json')
+
+      // Discard local drafts & sign out while offline -> Tab 2 also clears session!
+      await tab1.locator('[data-testid="logout-discard-and-out"]').click()
+      await tab1.waitForURL((url) => new URL(url).pathname === '/')
+      await waitUntil(
+        async () => new URL(tab2.url()).pathname === '/' && (await tab2.locator('[data-testid="summary-page"]').count()) === 0,
+        'tab2 cleared session via BroadcastChannel',
+      )
+      await context.setOffline(false)
+      await tab1.evaluate(() => window.dispatchEvent(new Event('online')))
+      await api(tab1, '/api/auth/logout', { method: 'POST' })
+
+      // Sign in as Account outsider on the same browser context -> zero IDB leftovers from Account fifth.
+      await tab1.goto(`${BASE}/onboarding`, { waitUntil: 'networkidle' })
+      await signInWithGoogle(tab1, ACCOUNT.outsider)
+      await tab1.locator('[data-testid="onboarding-wizard"]').waitFor({ timeout: 20_000 })
+      await waitUntil(async () => {
+        const dbs = await tab1.evaluate(async () => {
+          if (typeof indexedDB.databases !== 'function') return []
+          const list = await indexedDB.databases()
+          return list.map((d) => d.name ?? '').filter((n) => n.startsWith('azbudget:u:'))
+        })
+        return dbs.length === 0
+      }, 'no old user IndexedDB partitions remain')
+      await tab2.close()
+    })
+
+    // 6. AC-28 & AC-29: Export JSON + CSV, Delete space, Empty space, Corrupt import rollback, Full restore.
+    await withPage({ width: 1440, height: 900 }, async (page) => {
+      // Sign fifth back in (previous logout revoked fifth's session).
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await signInWithGoogle(page, ACCOUNT.fifth)
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+
+      await page.goto(`${BASE}/pengaturan`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="backup-section"]').waitFor({ timeout: 20_000 })
+
+      // Download JSON backup.
+      const jsonDlPromise = page.waitForEvent('download')
+      await page.locator('[data-testid="export-json-button"]').click()
+      const jsonDl = await jsonDlPromise
+      const jsonFilePath = path.join(tempDir, 'exported-backup.json')
+      await jsonDl.saveAs(jsonFilePath)
+      const exportedText = readFileSync(jsonFilePath, 'utf8')
+      const exportedJson = JSON.parse(exportedText) as {
+        schemaVersion: number
+        data: { eventEntries: Array<{ accountId: string | null }> }
+      }
+      expect(exportedJson.schemaVersion).toBe(1)
+      expect(exportedText).not.toContain('@example.test')
+
+      // Download CSV transactions.
+      const csvDlPromise = page.waitForEvent('download')
+      await page.locator('[data-testid="export-csv-transactions"]').click()
+      const csvDl = await csvDlPromise
+      const csvFilePath = path.join(tempDir, 'exported-tx.csv')
+      await csvDl.saveAs(csvFilePath)
+      expect(readFileSync(csvFilePath, 'utf8')).toContain('BUKAN cadangan pemulihan penuh')
+
+      // Delete current space with HAPUS RUANG.
+      await page.locator('[data-testid="delete-space-open"]').click()
+      await page.locator('[data-testid="delete-space-modal"]').waitFor()
+      await page.locator('[data-testid="delete-space-confirm-input"]').fill('HAPUS RUANG')
+      await page.locator('[data-testid="delete-space-submit"]').click()
+      await page.waitForURL((url) => new URL(url).pathname === '/onboarding', { timeout: 20_000 })
+
+      // Create brand new empty space for import.
+      await page.locator('#ob-name').fill('Keluarga Restore Phase 6')
+      await page.locator('[data-testid="onboarding-create-empty"]').click()
+      await page.waitForURL((url) => new URL(url).pathname === '/pengaturan', { timeout: 20_000 })
+      await waitForText(page.locator('[data-testid="import-card"]'), 'Ruang kosong')
+
+      // AC-29: Upload corrupt JSON -> cancelled cleanly, target space remains empty.
+      const corruptJson = structuredClone(exportedJson)
+      corruptJson.data.eventEntries[0]!.accountId = '00000000-0000-4000-8000-999999999999'
+      const corruptPath = path.join(tempDir, 'corrupt-backup.json')
+      writeFileSync(corruptPath, JSON.stringify(corruptJson))
+      await page.locator('[data-testid="import-file-input"]').setInputFiles(corruptPath)
+      await page.locator('[data-testid="import-error-banner"]').waitFor({ timeout: 15_000 })
+      await waitForText(page.locator('[data-testid="import-card"]'), 'Ruang kosong')
+
+      // AC-28: Upload valid exported JSON -> preview -> remap -> commit -> verify restored totals!
+      await page.locator('[data-testid="import-file-input"]').setInputFiles(jsonFilePath)
+      await page.locator('[data-testid="import-preview-card"]').waitFor({ timeout: 15_000 })
+      await page.locator('[data-testid="import-commit-button"]').click()
+      await page.locator('[data-testid="import-success-banner"]').waitFor({ timeout: 20_000 })
+
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      const restoredSummary = await api<HouseholdSummaryView>(page, '/api/summary')
+      expect(restoredSummary.body.accounts[0]?.cachedBalance).toBe(9_900_000)
+      expect(restoredSummary.body.separation.consumptionRealization).toBe(1_010_000)
+      expect(restoredSummary.body.goals[0]?.allocatedAmount).toBe(2_000_000)
+
+      // 390px mobile viewport layout check for Phase 6 backup/import and sync status chip.
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(`${BASE}/pengaturan`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="backup-section"]').waitFor({ timeout: 20_000 })
+      const overflowSettings = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
+      expect(overflowSettings).toBe(false)
+      await page.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-online-chip"]').waitFor({ timeout: 20_000 })
+      const overflowCatat = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
+      expect(overflowCatat).toBe(false)
+    })
   })
 })

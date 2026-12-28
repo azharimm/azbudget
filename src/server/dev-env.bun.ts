@@ -9,6 +9,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { applyMigrations, createBunSqliteD1, type BunSqliteDatabase } from '../../scripts/bun-d1'
 import { BunMemoryKv } from '../../scripts/bun-kv'
+import { BunMemoryQueue } from '../../scripts/bun-queue'
+import { BunMemoryR2 } from '../../scripts/bun-r2'
 import type { AppEnv } from './env'
 
 let cached: { db: BunSqliteDatabase; env: AppEnv } | null = null
@@ -46,11 +48,12 @@ function buildDevEnv(): { db: BunSqliteDatabase; env: AppEnv } {
   const db = createBunSqliteD1(dbPath)
   applyMigrations(db, path.join(root, 'migrations'))
 
-  // Local Bun dev supplies an in-memory KV for short-lived OAuth state. R2 and
-  // Queue bindings are only used by later phases and come from Cloudflare.
+  // Local Bun dev supplies in-memory KV, R2, and Queue stand-ins.
   const env = {
     DB: db as unknown as D1Database,
     OAUTH_KV: new BunMemoryKv() as unknown as KVNamespace,
+    BACKUPS: new BunMemoryR2() as unknown as R2Bucket,
+    JOBS_QUEUE: new BunMemoryQueue() as unknown as Queue,
     APP_NAME: pick('APP_NAME') ?? 'AzBudget',
     APP_ENV: pick('APP_ENV') ?? 'development',
     GOOGLE_CLIENT_ID: pick('GOOGLE_CLIENT_ID'),

@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '@/components/icon'
 import { GoogleSignInButton } from '@/components/public-nav'
@@ -142,6 +142,7 @@ export function OnboardingPage() {
   const { t } = useLocale()
   const { status, me, refresh } = useSession()
   const navigate = useNavigate()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
   const toast = useToast()
 
   const keyCounter = useRef(1)
@@ -164,10 +165,10 @@ export function OnboardingPage() {
   const [success, setSuccess] = useState<OnboardingResponse | null>(null)
 
   useEffect(() => {
-    if (status === 'authenticated' && me?.membership && !success && !submitting) {
+    if (pathname === '/onboarding' && status === 'authenticated' && me?.membership && !success && !submitting) {
       void navigate({ to: '/', replace: true })
     }
-  }, [status, me, success, submitting, navigate])
+  }, [pathname, status, me, success, submitting, navigate])
 
   function validateStep1(): string | null {
     const name = householdName.trim()
@@ -371,6 +372,33 @@ export function OnboardingPage() {
       }
       await refresh()
       await navigate({ to: '/', replace: true })
+    } catch (err) {
+      setError(
+        errorMessage(err, {
+          CONFLICT: 'Akun ini sudah tergabung di ruang keluarga aktif. Satu akun hanya bisa punya satu ruang.',
+        }),
+      )
+      setSubmitting(false)
+    }
+  }
+
+  async function createEmptySpaceForImport() {
+    if (submitting) return
+    setError(null)
+    const name = householdName.trim()
+    if (!name || name.length > 80 || /[<>]/u.test(name)) {
+      setError(validateStep1())
+      return
+    }
+    setSubmitting(true)
+    try {
+      await apiFetch<{ household: unknown }>('/api/households', {
+        method: 'POST',
+        body: { householdName: name, timezone },
+      })
+      toast.show('Ruang kosong dibuat. Silakan impor cadangan JSON.', 'folder-open')
+      await refresh()
+      await navigate({ to: '/pengaturan', replace: true })
     } catch (err) {
       setError(
         errorMessage(err, {
@@ -608,9 +636,21 @@ export function OnboardingPage() {
             </small>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn ghost" onClick={skipInvite}>
-              {t('Skip invite for now', 'Lewati undangan dulu')}
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn ghost" onClick={skipInvite}>
+                {t('Skip invite for now', 'Lewati undangan dulu')}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={submitting}
+                data-testid="onboarding-create-empty"
+                onClick={() => void createEmptySpaceForImport()}
+              >
+                <Icon name="upload" />
+                {submitting ? 'Membuat...' : 'Buat ruang kosong untuk impor cadangan'}
+              </button>
+            </div>
             <button
               type="button"
               className="btn primary"

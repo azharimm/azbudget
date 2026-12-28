@@ -1,9 +1,11 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Icon } from '@/components/icon'
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Modal } from '@/components/ui/modal'
 import { apiFetch, copyText, errorMessage } from '@/lib/api'
@@ -15,6 +17,23 @@ import type {
   InvitationSummary,
   MemberSummary,
 } from '@/shared/auth'
+import {
+  freshPhase6OperationId,
+  type HouseholdEmptyStatus,
+  type ImportPreviewResponse,
+} from '@/shared/phase6'
+
+function triggerBrowserDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 function formatDateTime(iso: string, timeZone: string): string {
   const date = new Date(iso)
@@ -42,8 +61,18 @@ function invitationStatusMeta(status: InvitationStatus): { label: string; classN
 export function SettingsPage() {
   const { t } = useLocale()
   const { me, refresh, signOut } = useSession()
+  const {
+    isOnline,
+    outbox,
+    conflicts,
+    syncNow,
+    exportPendingJson,
+    clearPartitionForLogout,
+  } = useSync()
   const navigate = useNavigate()
   const toast = useToast()
+  const backupSectionRef = useRef<HTMLElement | null>(null)
+  const importFileInputRef = useRef<HTMLInputElement | null>(null)
 
   const userName = me?.user.name ?? ''
   const userEmail = me?.user.email ?? ''
@@ -75,6 +104,33 @@ export function SettingsPage() {
 
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
+  const [logoutPendingOpen, setLogoutPendingOpen] = useState(false)
+  const [logoutPendingError, setLogoutPendingError] = useState<string | null>(null)
+
+  const [emptyStatus, setEmptyStatus] = useState<HouseholdEmptyStatus | null>(null)
+  const [exporting, setExporting] = useState<'json' | 'csv-tx' | 'csv-budget' | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
+
+  const [importPreview, setImportPreview] = useState<ImportPreviewResponse | null>(null)
+  const [memberMapping, setMemberMapping] = useState<Record<string, string>>({})
+  const [importError, setImportError] = useState<string | null>(null)
+  const [importBusy, setImportBusy] = useState<'preview' | 'commit' | null>(null)
+  const [importSuccess, setImportSuccess] = useState<string | null>(null)
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deletingSpace, setDeletingSpace] = useState(false)
+
+  const loadEmptyStatus = useCallback(() => {
+    apiFetch<HouseholdEmptyStatus>('/api/household/empty-status')
+      .then((status) => setEmptyStatus(status))
+      .catch(() => setEmptyStatus(null))
+  }, [])
+
+  useEffect(() => {
+    loadEmptyStatus()
+  }, [loadEmptyStatus])
 
   useEffect(() => {
     if (!isOwner) return
@@ -222,8 +278,7 @@ export function SettingsPage() {
     }
   }
 
-  async function handleLogout() {
-    if (loggingOut) return
+  async function performSignOut() {
     setLogoutError(null)
     setLoggingOut(true)
     try {
@@ -232,6 +287,192 @@ export function SettingsPage() {
     } catch (error) {
       setLogoutError(errorMessage(error))
       setLoggingOut(false)
+    }
+  }
+
+  async function handleLogoutClick() {
+    if (loggingOut) return
+    if (outbox.length > 0 || conflicts.length > 0) {
+      setLogoutPendingError(null)
+      setLogoutPendingOpen(true)
+      return
+    }
+    await performSignOut()
+  }
+
+  async function handleSyncAndLogout() {
+    if (loggingOut) return
+    setLogoutPendingError(null)
+    if (!isOnline) {
+      setLogoutPendingError('Perangkat sedang offline. Ekspor perubahan tertunda terlebih dahulu atau tunggu koneksi.')
+      return
+    }
+    setLoggingOut(true)
+    try {
+      const summary = await syncNow()
+      if (summary.conflictCount > 0 || summary.rejectedCount > 0 || !summary.ok) {
+        setLogoutPendingError(
+          summary.conflictCount > 0
+            ? 'Ada konflik dua perangkat yang perlu diselesaikan dulu sebelum keluar, atau ekspor draf terlebih dahulu.'
+            : 'Sebagian antrean belum berhasil disinkronkan. Ekspor perubahan tertunda sebelum keluar.',
+        )
+        setLoggingOut(false)
+        return
+      }
+      setLogoutPendingOpen(false)
+      await signOut()
+      await navigate({ to: '/', replace: true })
+    } catch (error) {
+      setLogoutPendingError(errorMessage(error))
+      setLoggingOut(false)
+    }
+  }
+
+  function handleExportPending() {
+    const json = exportPendingJson()
+    triggerBrowserDownload('azbudget-pending-drafts.json', json, 'application/json;charset=utf-8')
+    toast.show('Perubahan tertunda diekspor (JSON)', 'download')
+  }
+
+  async function handleDiscardAndLogout() {
+    if (loggingOut) return
+    setLogoutPendingOpen(false)
+    await performSignOut()
+  }
+
+  async function handleExport(kind: 'json' | 'csv-tx' | 'csv-budget') {
+    if (exporting) return
+    setExportError(null)
+    setExporting(kind)
+    try {
+      const path =
+        kind === 'json'
+          ? '/api/export?format=json'
+          : kind === 'csv-tx'
+            ? '/api/export?format=csv&scope=transactions'
+            : '/api/export?format=csv&scope=budget'
+      const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' })
+      if (!response.ok) {
+        const text = await response.text()
+        let msg = 'Ekspor data gagal.'
+        try {
+          const parsed = JSON.parse(text) as { error?: { code?: string; message?: string } }
+          if (parsed.error?.code) msg = parsed.error.message || msg
+        } catch {
+          // Keep generic message.
+        }
+        setExportError(msg)
+        return
+      }
+      const disposition = response.headers.get('content-disposition') ?? ''
+      const match = /filename="([^"]+)"/u.exec(disposition)
+      const fallbackName =
+        kind === 'json'
+          ? 'azbudget-backup-v1.json'
+          : kind === 'csv-tx'
+            ? 'azbudget-transaksi.csv'
+            : 'azbudget-budget.csv'
+      const filename = match?.[1] ?? fallbackName
+      const bodyText = await response.text()
+      triggerBrowserDownload(
+        filename,
+        bodyText,
+        kind === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8',
+      )
+      toast.show(kind === 'json' ? 'Cadangan JSON diunduh' : 'File CSV diunduh', 'download')
+    } catch {
+      setExportError('Tidak dapat terhubung ke server untuk mengekspor data.')
+    } finally {
+      setExporting(null)
+    }
+  }
+
+  async function handleImportFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setImportError(null)
+    setImportSuccess(null)
+    setImportPreview(null)
+    setImportBusy('preview')
+    try {
+      const text = await file.text()
+      const response = await fetch('/api/import/preview', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: text,
+      })
+      const payload = (await response.json()) as ImportPreviewResponse & {
+        error?: { code?: string; message?: string; details?: Record<string, unknown> }
+      }
+      if (!response.ok) {
+        const msg =
+          payload.error?.code === 'CONFLICT'
+            ? 'Impor dibatalkan seluruhnya — ruang ini tidak kosong. Gunakan ruang keluarga baru yang kosong agar saldo tidak tertimpa.'
+            : (payload.error?.message ?? 'File cadangan tidak valid atau rusak.')
+        setImportError(msg)
+        return
+      }
+      setImportPreview(payload)
+      setMemberMapping(payload.defaultMemberMapping)
+    } catch {
+      setImportError('Gagal membaca atau memvalidasi file cadangan. Ruang tujuan tetap kosong utuh.')
+    } finally {
+      setImportBusy(null)
+    }
+  }
+
+  async function handleCommitImport() {
+    if (!importPreview || importBusy) return
+    setImportError(null)
+    setImportBusy('commit')
+    try {
+      const result = await apiFetch<{ totalRows: number }>('/api/import/commit', {
+        method: 'POST',
+        body: {
+          importToken: importPreview.importToken,
+          operationId: freshPhase6OperationId('import'),
+          memberMapping,
+        },
+      })
+      setImportPreview(null)
+      setImportSuccess(`Impor cadangan berhasil: ${result.totalRows} baris dipulihkan utuh ke ruang ini.`)
+      toast.show('Cadangan berhasil diimpor', 'circle-check')
+      loadEmptyStatus()
+      await syncNow()
+    } catch (error) {
+      setImportPreview(null)
+      setImportError(
+        `${errorMessage(error)} Ruang tujuan tetap utuh tanpa data separuh.`,
+      )
+    } finally {
+      setImportBusy(null)
+    }
+  }
+
+  async function handleDeleteSpace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (deletingSpace) return
+    setDeleteError(null)
+    setDeletingSpace(true)
+    try {
+      await apiFetch<{ ok: true }>('/api/household', {
+        method: 'DELETE',
+        body: { confirmationText: deleteConfirmText.trim() },
+      })
+      await clearPartitionForLogout()
+      setDeleteModalOpen(false)
+      toast.show('Ruang keluarga dihapus', 'trash-2')
+      await refresh()
+      await navigate({ to: '/onboarding', replace: true })
+    } catch (error) {
+      setDeleteError(errorMessage(error))
+      setDeletingSpace(false)
     }
   }
 
@@ -253,10 +494,11 @@ export function SettingsPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <SyncStatusChip timezone={formatZone} testId="settings-sync-chip" />
           <button
             type="button"
             className="btn"
-            onClick={() => void handleLogout()}
+            onClick={() => void handleLogoutClick()}
             disabled={loggingOut}
             data-testid="logout-button"
           >
@@ -264,6 +506,10 @@ export function SettingsPage() {
             {loggingOut ? t('Signing out...', 'Keluar...') : t('Sign out', 'Keluar')}
           </button>
         </div>
+      </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners timezone={formatZone} />
       </div>
 
       {logoutError ? (
@@ -643,16 +889,387 @@ export function SettingsPage() {
                   </li>
                   <li>
                     {t(
-                      'Versioned backup export/import and space deletion arrive in a later phase.',
-                      'Ekspor/impor cadangan berversi dan hapus ruang hadir di phase berikutnya.',
+                      'Versioned JSON/CSV export, empty-space restore, and space deletion are available below; browser cache is not a replacement for backups.',
+                      'Ekspor JSON/CSV berversi, impor ke ruang kosong, dan hapus ruang tersedia di bawah; cache perangkat bukan pengganti cadangan.',
                     )}
                   </li>
                 </ul>
               </div>
             </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => backupSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                <Icon name="download" />
+                Ekspor &amp; cadangan
+              </button>
+              {isOwner ? (
+                <button
+                  type="button"
+                  className="btn danger"
+                  data-testid="delete-space-open"
+                  disabled={!isOnline}
+                  onClick={() => {
+                    setDeleteConfirmText('')
+                    setDeleteError(null)
+                    setDeleteModalOpen(true)
+                  }}
+                >
+                  <Icon name="trash-2" />
+                  Hapus ruang
+                </button>
+              ) : null}
+            </div>
           </article>
         </div>
       </section>
+
+      <section
+        ref={backupSectionRef}
+        className="cols-2"
+        style={{ marginTop: 'var(--s5)' }}
+        data-testid="backup-section"
+      >
+        <article className="card pad stack">
+          <div className="sec-head" style={{ marginBottom: 0 }}>
+            <h2>Ekspor data ruang keluarga</h2>
+            <span className="badge accent">JSON v1 &amp; CSV</span>
+          </div>
+          <div className="banner warn" style={{ padding: '10px 12px' }}>
+            <Icon name="triangle-alert" />
+            <small>
+              File ekspor memuat informasi keuangan keluarga yang sensitif. Token sesi, cookie, dan rahasia
+              aplikasi tidak pernah ikut diekspor.
+            </small>
+          </div>
+          {exportError ? (
+            <div className="banner danger" role="alert">
+              <Icon name="alert-circle" />
+              <div>{exportError}</div>
+            </div>
+          ) : null}
+          <div className="rows">
+            <div className="row">
+              <div className="thumb">
+                <Icon name="database" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <b>azbudget-backup-v1.json</b>
+                <small>
+                  Cadangan penuh berversi (rekening, budget, revisi, pendanaan, transaksi, snapshot, tujuan, aset,
+                  kewajiban, review)
+                </small>
+              </div>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!isOnline || exporting !== null}
+                data-testid="export-json-button"
+                onClick={() => void handleExport('json')}
+              >
+                <Icon name="download" />
+                {exporting === 'json' ? 'Mengunduh...' : 'JSON'}
+              </button>
+            </div>
+            <div className="row">
+              <div className="thumb">
+                <Icon name="file-text" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <b>azbudget-transaksi.csv</b>
+                <small>Untuk olah spreadsheet — BUKAN cadangan pemulihan penuh</small>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                disabled={!isOnline || exporting !== null}
+                data-testid="export-csv-transactions"
+                onClick={() => void handleExport('csv-tx')}
+              >
+                <Icon name="file-down" />
+                {exporting === 'csv-tx' ? 'Mengunduh...' : 'CSV Transaksi'}
+              </button>
+            </div>
+            <div className="row">
+              <div className="thumb">
+                <Icon name="file-text" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <b>azbudget-budget.csv</b>
+                <small>Ringkasan pos &amp; realisasi budget untuk spreadsheet — BUKAN cadangan penuh</small>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                disabled={!isOnline || exporting !== null}
+                data-testid="export-csv-budget"
+                onClick={() => void handleExport('csv-budget')}
+              >
+                <Icon name="file-down" />
+                {exporting === 'csv-budget' ? 'Mengunduh...' : 'CSV Budget'}
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <article className="card pad stack" data-testid="import-card">
+          <div className="sec-head" style={{ marginBottom: 0 }}>
+            <h2>Impor cadangan ke ruang baru kosong</h2>
+            <span className={emptyStatus?.empty ? 'badge ok' : 'badge'}>
+              {emptyStatus === null ? 'Memeriksa...' : emptyStatus.empty ? 'Ruang kosong' : 'Ruang terisi'}
+            </span>
+          </div>
+          <p className="muted" style={{ fontSize: 13 }}>
+            Impor cadangan MVP dilakukan online ke ruang baru yang kosong (tidak menimpa ruang berisi data) dan
+            bersifat utuh atau batal.
+          </p>
+
+          {emptyStatus && !emptyStatus.empty ? (
+            <div className="banner info" data-testid="import-not-empty-notice">
+              <Icon name="info" />
+              <div style={{ fontSize: 13 }}>
+                <b>Ruang ini sudah berisi {emptyStatus.rowCount} catatan.</b>
+                <span className="muted" style={{ display: 'block' }}>
+                  Untuk memulihkan cadangan JSON, buat ruang kosong baru setelah menghapus ruang ini atau dari akun
+                  baru di Onboarding.
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          <div>
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              data-testid="import-file-input"
+              onChange={(event) => void handleImportFileSelected(event)}
+              disabled={!isOnline || importBusy !== null}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={!isOnline || importBusy !== null}
+              data-testid="import-choose-file"
+              onClick={() => importFileInputRef.current?.click()}
+            >
+              <Icon name="upload" />
+              {importBusy === 'preview' ? 'Memvalidasi...' : 'Pilih file cadangan JSON'}
+            </button>
+          </div>
+
+          {importSuccess ? (
+            <div className="banner ok" data-testid="import-success-banner">
+              <Icon name="circle-check" />
+              <div>{importSuccess}</div>
+            </div>
+          ) : null}
+
+          {importError ? (
+            <div className="banner danger" role="alert" data-testid="import-error-banner">
+              <Icon name="ban" />
+              <div>
+                <b>Impor dibatalkan seluruhnya</b>
+                <p className="muted" style={{ fontSize: 13 }}>
+                  {importError}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {importPreview ? (
+            <div
+              className="card stack"
+              style={{ padding: 14, background: 'var(--card-2)' }}
+              data-testid="import-preview-card"
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <b>Validasi lulus · Siap diterapkan</b>
+                <span className="badge ok">v{importPreview.schemaVersion} schema</span>
+              </div>
+              <small className="mono">
+                {importPreview.counts.accounts} rekening · {importPreview.counts.budgetPeriods} periode ·{' '}
+                {importPreview.counts.budgetItems} pos · {importPreview.counts.financialEvents} transaksi ·{' '}
+                {importPreview.counts.goals} tujuan · {importPreview.counts.assets} aset ·{' '}
+                {importPreview.counts.liabilities} kewajiban
+              </small>
+              <div className="stack-sm">
+                <small className="muted">
+                  Petakan ulang identitas anggota (impor tidak otomatis mengundang akun dari file):
+                </small>
+                {importPreview.sourceMembers.map((source) => (
+                  <div className="field" key={source.id}>
+                    <label htmlFor={`remap-${source.id}`}>Anggota file &quot;{source.name}&quot;</label>
+                    <select
+                      id={`remap-${source.id}`}
+                      className="input"
+                      value={memberMapping[source.id] ?? me.user.id}
+                      data-testid={`import-remap-${source.id}`}
+                      onChange={(event) =>
+                        setMemberMapping((current) => ({ ...current, [source.id]: event.target.value }))
+                      }
+                    >
+                      {importPreview.targetMembers.map((target) => (
+                        <option key={target.userId} value={target.userId}>
+                          {target.name} ({target.email})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={importBusy !== null}
+                  onClick={() => setImportPreview(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={importBusy !== null}
+                  data-testid="import-commit-button"
+                  onClick={() => void handleCommitImport()}
+                >
+                  <Icon name="check" />
+                  {importBusy === 'commit' ? 'Menerapkan...' : 'Terapkan impor utuh'}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </article>
+      </section>
+
+      <Modal
+        open={logoutPendingOpen}
+        onClose={() => {
+          if (!loggingOut) setLogoutPendingOpen(false)
+        }}
+        title={`Ada ${outbox.length + conflicts.length} perubahan lokal belum tersinkron`}
+        actions={
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => setLogoutPendingOpen(false)}
+            disabled={loggingOut}
+          >
+            Batal
+          </button>
+        }
+      >
+        <div className="stack" data-testid="logout-pending-modal">
+          <small className="muted">Akun: {me.user.email}</small>
+          <p className="muted" style={{ fontSize: 14 }}>
+            Keluar akan menghapus cache lokal agar akun berikutnya tidak melihat draf Anda. Pilih langkah untuk
+            perubahan tertunda sebelum keluar:
+          </p>
+          {logoutPendingError ? (
+            <div className="banner danger" role="alert">
+              <Icon name="alert-circle" />
+              <div>{logoutPendingError}</div>
+            </div>
+          ) : null}
+          <div className="stack-sm">
+            <button
+              type="button"
+              className="btn primary"
+              disabled={loggingOut}
+              data-testid="logout-sync-and-out"
+              onClick={() => void handleSyncAndLogout()}
+            >
+              <Icon name="refresh-cw" />
+              {loggingOut ? 'Menyinkronkan...' : 'Sinkronkan saat online lalu keluar'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={loggingOut}
+              data-testid="logout-export-pending"
+              onClick={handleExportPending}
+            >
+              <Icon name="download" />
+              Ekspor perubahan tertunda (JSON)
+            </button>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={loggingOut}
+              data-testid="logout-discard-and-out"
+              onClick={() => void handleDiscardAndLogout()}
+            >
+              <Icon name="trash-2" />
+              Hapus perubahan lokal &amp; keluar
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={deleteModalOpen}
+        onClose={() => {
+          if (!deletingSpace) setDeleteModalOpen(false)
+        }}
+        title={`Hapus ruang "${householdNameValue}"?`}
+      >
+        <form className="stack" onSubmit={(event) => void handleDeleteSpace(event)} data-testid="delete-space-modal">
+          <p className="muted" style={{ fontSize: 14 }}>
+            Menghapus ruang akan menonaktifkan ruang keluarga serta seluruh budget, transaksi, tujuan, dan aset
+            di dalamnya untuk kedua anggota. Unduh cadangan JSON terlebih dahulu jika masih diperlukan.
+          </p>
+          {deleteError ? (
+            <div className="banner danger" role="alert">
+              <Icon name="alert-circle" />
+              <div>{deleteError}</div>
+            </div>
+          ) : null}
+          <div className="field">
+            <label htmlFor="delete-space-confirm">Ketik HAPUS RUANG untuk konfirmasi</label>
+            <input
+              id="delete-space-confirm"
+              className="input mono"
+              placeholder="HAPUS RUANG"
+              value={deleteConfirmText}
+              data-testid="delete-space-confirm-input"
+              onChange={(event) => setDeleteConfirmText(event.target.value)}
+            />
+          </div>
+          <div className="acts" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={deletingSpace || exporting !== null}
+              data-testid="delete-space-export-first"
+              onClick={() => void handleExport('json')}
+            >
+              <Icon name="download" />
+              Ekspor JSON dulu
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={deletingSpace}
+              onClick={() => setDeleteModalOpen(false)}
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="btn danger"
+              disabled={deletingSpace || deleteConfirmText.trim().length === 0}
+              data-testid="delete-space-submit"
+            >
+              <Icon name="trash-2" />
+              {deletingSpace ? 'Menghapus...' : 'Hapus ruang permanen'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         open={memberToRemove !== null}

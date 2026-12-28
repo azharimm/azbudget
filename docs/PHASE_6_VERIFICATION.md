@@ -1,0 +1,45 @@
+# Verifikasi Phase 6 - PWA, Offline & Konflik, Ekspor/Impor, Hapus Ruang, dan Cadangan R2
+
+Tanggal verifikasi: 28 Desember 2026. Lingkungan: Bun 1.4.5, Linux aarch64, SQLite lokal lewat adapter D1 Bun, adapter R2 dan Queue memori lokal (`scripts/bun-r2.ts`, `scripts/bun-queue.ts`), Chromium Playwright 1254.
+
+Phase 6 menyelesaikan Milestone 6A (PWA shell, IndexedDB terpartisi, antrean outbox offline untuk transaksi detail & laporan ringkas, angka `*Sementara`, resolusi konflik sampingan, isolasi multi-akun & multi-tab) dan Milestone 6B (ekspor JSON berversi & CSV berlabel, pembuatan ruang kosong & impor atomik berbasis pratinjau + token KV sekali pakai + pemetaan anggota, hapus ruang eksplisit, serta cadangan R2 harian via Cron & Queue dengan rotasi 30 hari, retensi cleanup, dan restore ke ruang kosong). `/api/health` kini melaporkan `phase: 6`.
+
+## Ringkasan hasil
+
+| Kriteria selesai (DEV_PLAN §Phase 6) | Status | Bukti |
+| --- | --- | --- |
+| Manifest PWA & Service Worker shell-only (tidak pernah cache `/api/*`, `/auth/*`, `/invite/*`, dan tidak menghapus IndexedDB saat update) | Lulus | `public/manifest.webmanifest`, `public/sw.js`, `src/lib/sw-register.ts`; E2E Phase 6 memverifikasi status manifest `200`, SW aktif, dan daftar cache tidak memuat URL `/api/*` |
+| IndexedDB terpartisi (`azbudget:u:<userId>:h:<householdId>`), `BroadcastChannel('azbudget:sync')`, pull/push (`GET /api/sync/pull`, `POST /api/sync/push`), antrean terbatas pada `detail_event_create` & `summary_report_create` | Lulus | `src/lib/idb.ts`, `src/lib/broadcast.ts`, `src/components/providers/sync-provider.tsx`, `src/server/services/sync.ts`; `tests/worker/services-phase6.test.ts` menguji full resync, incremental cursor, idempotensi `operationId`, penolakan jenis operasi lain, dan konflik `revision` |
+| UI offline & konflik: banner offline/error sinkron, angka `*Sementara` di Ringkasan/Budget/Riwayat, penguncian transfer/penyesuaian/tutup-bulan/rekening/tujuan saat offline, modal keluar dengan draf tertunda, dan resolusi konflik `.compare` sampingan (AC-12, AC-24, AC-25) | Lulus | `src/components/sync-status-chip.tsx`, `src/components/conflict-cards.tsx`, `src/lib/provisional.ts`, serta pembaruan `summary-page.tsx`, `catat-page.tsx`, `history-panel.tsx`, `budget-page.tsx`, `accounts-page.tsx`, `goals-page.tsx`, `settings-page.tsx`, `session-provider.tsx`; E2E Phase 6 membuktikan entri offline tetap utuh setelah reload offline, sync 1x saat online, konflik dua perangkat diselesaikan dengan angka baru, modal logout pending mengekspor draf JSON, `BroadcastChannel` mengeluarkan tab kedua, dan ganti akun menghapus seluruh partisi IDB lama |
+| Ekspor JSON berversi (tanpa rahasia/email/hash sesi), CSV berlabel bukan cadangan penuh + proteksi formula injection, pembuatan ruang kosong (`POST /api/households`), pratinjau + impor atomik token KV 15 menit (`POST /api/import/preview`, `POST /api/import/commit`), serta hapus ruang (`DELETE /api/household`) (AC-28, AC-29) | Lulus | `src/server/services/backup.ts`, `src/components/settings-page.tsx`, `src/components/onboarding-page.tsx`; `tests/worker/services-phase6.test.ts` & E2E Phase 6 membuktikan file rusak membatalkan impor secara bersih dengan ruang tujuan tetap kosong utuh, impor valid memulihkan seluruh saldo dan progres tujuan, serta konfirmasi `HAPUS RUANG` menghapus ruang aktif |
+| Cron harian -> Queue -> cadangan R2 `backups/<householdId>/<YYYY-MM-DD>.json`, rotasi >30 hari, retensi cleanup, dan restore R2 ke ruang kosong lewat pipeline impor yang sama | Lulus | `src/server/jobs/backup.ts`, `src/server/jobs/cleanup.ts`, `src/server/lifecycle.ts`; `tests/worker/services-phase6.test.ts` memverifikasi `handleScheduled` -> `handleQueue`, penulisan & daftar objek R2, rotasi >30 hari, pembersihan sesi/undangan/rate-limit/`sync_operations`/ruang terhapus lewat masa tunggu, serta `restoreHouseholdFromR2` ke ruang kosong |
+
+## Perintah yang dijalankan
+
+| Perintah | Hasil |
+| --- | --- |
+| `bun run check` (`bun run lint && bun run typecheck && bun test tests`) | Lint: 0 error, 0 warning; Typecheck (`tsr generate && tsc --noEmit`): 0 error; `bun test tests`: 187 lulus, 0 gagal, 6.023 assertion, 20 file (termasuk 3 skenario integrasi `services-phase6.test.ts` dengan 51 assertion) |
+| `bun run test:e2e` (`bun run build && bun test e2e`) | Build sukses; `bun test e2e`: 31 lulus, 0 gagal, 911 assertion, 150,40 detik (16 Phase 2 + 8 Phase 3 + 5 Phase 4 + 1 Phase 5 + 1 skenario lengkap Phase 6 termasuk viewport 390 px tanpa overflow horizontal) |
+| `bun run deploy:check` | `wrangler deploy --config dist/server/wrangler.json --dry-run` sukses: 117 file aset, total upload 2574,92 KiB (gzip 520,78 KiB); binding `DB`, `OAUTH_KV`, `BACKUPS`, `JOBS_QUEUE`, `APP_NAME`, `APP_ENV` terbaca |
+| `bun run db:migrate:local` | Tidak ada migrasi tertunda; skema Phase 1/2 (`0001_init.sql`, `0002_rate_limits.sql`) sudah mencukupi |
+
+## Kontrak dan keputusan teknis
+
+- **Sinkronisasi foreground (`src/server/services/sync.ts`, `src/components/providers/sync-provider.tsx`)**: `GET /api/sync/pull` mendukung `since=0`, cursor kedaluwarsa, atau cursor lebih besar dari urutan terbaru (`mode: 'full'` dengan 5 snapshot workspace) maupun cursor inkremental (`change_log`). `POST /api/sync/push` membatasi maksimal 50 operasi per batch dan hanya menerima `detail_event_create` dan `summary_report_create`, mengembalikan hasil per item (`applied`, `conflict`, atau `rejected`) dengan idempotensi `operationId`.
+- **Ketahanan auth & logout offline**: guard di `OnboardingPage` (`src/components/onboarding-page.tsx`) dan `HomeRoute` (`src/routes/index.tsx`) memeriksa `pathname` aktif agar perpindahan antar layout publik dan app shell tidak memicu redirect palsu saat transisi lazy route. `SyncProvider` memakai guard sesi aktif agar sinkronisasi latar belakang yang sedang berjalan tidak membuat ulang partisi IDB setelah logout.
+- **Ekspor, impor, dan hapus ruang (`src/server/services/backup.ts`)**: `exportHouseholdBackup` mengekspor 18 tabel ruang keluarga dengan `members` hanya berisi `{id, name}` tanpa email, token sesi, atau rahasia. `exportHouseholdCsv` menyertakan UTF-8 BOM, sanitasi awalan formula (`=`, `+`, `-`, `@`, `\t`, `\r`), dan baris catatan `BUKAN cadangan pemulihan penuh`. `previewHouseholdImport` memvalidasi ukuran (maks 10 MiB), kekosongan ruang tujuan, skema v1, dan konsistensi referensi sebelum menyimpan token sekali pakai berdurasi 15 menit di `OAUTH_KV`; `commitHouseholdImport` memetakan ulang UUID entitas dan anggota lalu memanggil `importBackup` secara atomik.
+- **Job terjadwal & R2 (`src/server/jobs/backup.ts`, `src/server/jobs/cleanup.ts`, `src/server/lifecycle.ts`)**: Cron `17 3 * * *` mengirim job backup per ruang aktif dan job pembersihan harian ke `JOBS_QUEUE`. `backupHouseholdToR2` menulis snapshot `backups/<householdId>/<YYYY-MM-DD>.json` dan menghapus arsip berusia lebih dari 30 hari. `runCleanupJob` membersihkan sesi kedaluwarsa, undangan lewat >7 hari, rate limit, `sync_operations` >90 hari, dan ruang berstatus `deleted` lewat >7 hari. `restoreHouseholdFromR2` mengambil file R2 melalui pipeline pratinjau + komitmen yang sama ke ruang kosong.
+
+## Cakupan test per AC
+
+| AC | Bukti test |
+| --- | --- |
+| AC-11 & AC-12 | `services-phase6.test.ts`: replay `operationId` di `POST /api/sync/push` tidak menggandakan data, dan bentrok `revision` laporan ringkas mengembalikan status `conflict` + snapshot server; E2E Phase 6: dua perangkat offline/online memicu konflik sampingan Rp880.000 vs Rp850.000 lalu diselesaikan menjadi Rp910.000 (revisi 2) |
+| AC-24 | `services-phase6.test.ts` & E2E Phase 6: pencatatan transaksi detail offline masuk ke IndexedDB, tetap ada setelah reload offline, tampil `*Sementara` di Ringkasan, lalu tersinkronisasi 1x saat kembali online (`cachedBalance` 9.900.000, realisasi 100.000) sementara transfer & penyesuaian terkunci saat offline |
+| AC-25 | E2E Phase 6: klik keluar saat masih ada draf offline menampilkan modal konfirmasi (`logout-pending-modal`), mendukung ekspor draf JSON, menghapus partisi IDB, mengirim sinyal `BroadcastChannel` agar tab kedua ikut keluar, dan login akun lain (`outsider`) tidak menyisakan partisi IDB pengguna sebelumnya |
+| AC-28 & AC-29 | `services-phase6.test.ts` & E2E Phase 6: ekspor JSON tanpa email/rahasia & CSV berlabel non-cadangan, hapus ruang (`HAPUS RUANG`), buat ruang kosong dari onboarding, penolakan impor korup secara utuh tanpa sisa parsial (AC-29), serta pemulihan penuh saldo, realisasi, dan alokasi tujuan lewat impor JSON + pemetaan anggota (AC-28); R2 backup, rotasi >30 hari, cleanup, dan `restoreHouseholdFromR2` teruji di `services-phase6.test.ts` |
+
+## Yang belum tercakup / untuk phase berikutnya
+
+- Hardening keamanan, aksesibilitas akhir, pemeriksaan performa bundle, dan pilot 2 siklus nyata adalah lingkup Phase 7.
+- Deploy nyata ke Cloudflare (D1, KV, R2, Queue, Cron produksi) belum dijalankan karena ID di `wrangler.jsonc` masih placeholder lokal dan Google OAuth produksi memakai akun/domain pengguna.

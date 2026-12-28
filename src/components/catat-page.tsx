@@ -1,10 +1,14 @@
 import { useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ConflictListPanel } from '@/components/conflict-cards'
 import { HistoryPanel } from '@/components/history-panel'
 import { Icon } from '@/components/icon'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
-import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
+import { formatDateShort, formatDateTime, formatMonthLabel } from '@/lib/format-date'
+import { applyOutboxToBudget } from '@/lib/provisional'
 import { formatRupiah, formatRupiahSigned, parseRupiah } from '@/shared/format'
 import {
   freshOperationId,
@@ -27,6 +31,8 @@ function isCatatMode(value: string | null): value is CatatMode {
 }
 
 export function CatatPage() {
+  const { isOnline, outbox, saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError, discardOutboxItem } =
+    useSync()
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
   const query = new URLSearchParams(searchStr)
   const [queryItemId] = useState(() => query.get('item'))
@@ -50,19 +56,37 @@ export function CatatPage() {
       .then(([workspaceData, historyData]) => {
         if (!active) return
         setWorkspace(workspaceData)
-        if (historyData) setHistoryEvents(historyData.events)
+        void saveSnapshot('budget', workspaceData)
+        if (historyData) {
+          setHistoryEvents(historyData.events)
+          void saveSnapshot('history', historyData)
+        }
         setError(null)
         setLoading(false)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const [cachedBudget, cachedHistory] = await Promise.all([
+            loadSnapshot('budget'),
+            loadSnapshot('history'),
+          ])
+          if (cachedBudget && active) {
+            setWorkspace(cachedBudget.data)
+            if (cachedHistory) setHistoryEvents(cachedHistory.data.events)
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
         setError(errorMessage(err))
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [tick])
+  }, [loadSnapshot, markOfflineFromNetworkError, saveSnapshot, snapshotsTick, tick])
 
   if (loading && !workspace) {
     return (
@@ -112,9 +136,10 @@ export function CatatPage() {
     )
   }
 
-  const queryItem = queryItemId ? workspace.items.find((item) => item.id === queryItemId) ?? null : null
+  const viewWorkspace = applyOutboxToBudget(workspace, outbox)
+  const queryItem = queryItemId ? viewWorkspace.items.find((item) => item.id === queryItemId) ?? null : null
   const effectiveMode: CatatMode = mode !== 'auto' ? mode : queryItem?.mode ?? 'detail'
-  const period = workspace.period
+  const period = viewWorkspace.period
   const closed = period?.status === 'closed'
   const noPeriod = !period
 
@@ -128,16 +153,73 @@ export function CatatPage() {
           </p>
         </div>
         <div className="topbar-acts">
-          <span className="sync-chip ok" data-testid="catat-online-chip">
-            <Icon name="cloud" />
-            Online · Simpan langsung
-          </span>
+          <SyncStatusChip timezone={viewWorkspace.household.timezone} testId="catat-online-chip" />
           <a className="btn ghost" href="/budget">
             <Icon name="sliders-horizontal" />
             Buka Budget
           </a>
         </div>
       </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners timezone={viewWorkspace.household.timezone} showQueueLink={false} />
+        <ConflictListPanel timezone={viewWorkspace.household.timezone} allowCustomEdit />
+      </div>
+
+      {outbox.length > 0 ? (
+        <div className="card pad stack" data-testid="local-outbox-card" style={{ marginBottom: 'var(--s4)' }}>
+          <div className="sec-head" style={{ marginBottom: 0 }}>
+            <div>
+              <h2>Antrean lokal di perangkat ({outbox.length})</h2>
+              <small className="muted">
+                Otomatis dikirim sekali saat tersambung kembali dengan ID operasi unik.
+              </small>
+            </div>
+            <span className="badge warn">Menunggu sinkronisasi</span>
+          </div>
+          <div className="rows">
+            {outbox.map((item) => (
+              <div className="row" key={item.operationId} data-testid={`outbox-row-${item.operationId}`}>
+                <div
+                  className="thumb"
+                  style={{
+                    background: item.status === 'failed' ? 'var(--danger-soft)' : 'var(--warn-soft)',
+                    color: item.status === 'failed' ? 'var(--danger)' : 'var(--warn)',
+                  }}
+                >
+                  <Icon name={item.status === 'failed' ? 'alert-circle' : 'clock'} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <b>{item.display.title}</b>
+                  <small>
+                    {item.display.subtitle} · Antre {formatDateTime(item.queuedAt, viewWorkspace.household.timezone)}
+                    {item.status === 'failed' && item.lastErrorMessage ? ` · ${item.lastErrorMessage}` : ''}
+                  </small>
+                </div>
+                <span className={`num${item.display.signedDelta < 0 ? ' neg' : ''}`}>
+                  {item.display.signedDelta < 0
+                    ? `-${formatRupiah(item.display.amount)}`
+                    : formatRupiah(item.display.amount)}
+                </span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <span className={item.status === 'failed' ? 'badge danger' : 'badge warn'}>
+                    {item.status === 'failed' ? 'Perlu diperiksa' : 'Menunggu'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
+                    onClick={() => void discardOutboxItem(item.operationId)}
+                    data-testid={`discard-outbox-${item.operationId}`}
+                  >
+                    Buang
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {closed ? (
         <div className="banner warn" data-testid="catat-closed-banner" style={{ marginBottom: 'var(--s4)' }}>
@@ -221,17 +303,18 @@ export function CatatPage() {
         <section className="cols-2">
           {effectiveMode === 'detail' ? (
             <DetailEventForm
-              workspace={workspace}
+              workspace={viewWorkspace}
               historyEvents={historyEvents}
               initialItemId={queryItemId}
               closed={closed}
+              isOnline={isOnline}
               onSaved={refresh}
             />
           ) : (
-            <TransferForm workspace={workspace} closed={closed} onSaved={refresh} />
+            <TransferForm workspace={viewWorkspace} closed={closed} isOnline={isOnline} onSaved={refresh} />
           )}
           <HistoryPanel
-            key={`catat-history-${tick}`}
+            key={`catat-history-${tick}-${snapshotsTick}`}
             compact
             initialItemId={effectiveMode === 'detail' ? queryItemId : null}
             onChanged={refresh}
@@ -241,20 +324,22 @@ export function CatatPage() {
         <div className="stack">
           {effectiveMode === 'summary_total' ? (
             <SummaryTotalForm
-              workspace={workspace}
+              workspace={viewWorkspace}
               initialItemId={queryItemId}
               closed={closed}
+              isOnline={isOnline}
               onSaved={refresh}
             />
           ) : (
             <SummaryPocketForm
-              workspace={workspace}
+              workspace={viewWorkspace}
               initialItemId={queryItemId}
               closed={closed}
+              isOnline={isOnline}
               onSaved={refresh}
             />
           )}
-          <HistoryPanel key={`catat-history-${tick}`} compact onChanged={refresh} />
+          <HistoryPanel key={`catat-history-${tick}-${snapshotsTick}`} compact onChanged={refresh} />
         </div>
       )}
     </div>
@@ -277,15 +362,18 @@ function DetailEventForm({
   historyEvents,
   initialItemId,
   closed,
+  isOnline,
   onSaved,
 }: {
   workspace: BudgetWorkspace
   historyEvents: HistoryEventView[]
   initialItemId: string | null
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const { show } = useToast()
+  const { queueOperation, markOfflineFromNetworkError } = useSync()
   const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
   const detailItems = workspace.items.filter(
     (item) => item.kind !== 'goal_deposit' && item.mode === 'detail',
@@ -351,7 +439,57 @@ function DetailEventForm({
       return
     }
     setBusy(true)
+    const selectedAccount = activeAccounts.find((a) => a.id === accountId)
+    const selectedItem = detailItems.find((i) => i.id === budgetItemId)
+    const queueDetailDraft = async () => {
+      if (kind === 'adjustment') {
+        setError('Koreksi saldo wajib online agar saldo rekening selalu terverifikasi.')
+        return
+      }
+      const signedDelta = kind === 'expense' ? -parsed : parsed
+      await queueOperation({
+        operationId,
+        type: 'detail_event_create',
+        payload: {
+          operationId,
+          kind,
+          accountId,
+          amount: parsed,
+          occurredOn,
+          budgetItemId: kind === 'income' ? null : budgetItemId,
+          refundOfEventId: kind === 'refund' ? refundOfEventId || null : null,
+          description: description.trim(),
+          note: note.trim() || null,
+        },
+        queuedAt: new Date().toISOString(),
+        status: 'pending',
+        display: {
+          title: `${selectedItem?.name ? `${selectedItem.name} · ` : ''}${description.trim() || (kind === 'income' ? 'Pemasukan' : kind === 'refund' ? 'Pengembalian' : 'Pengeluaran')}`,
+          subtitle: `${selectedAccount?.name ?? 'Rekening'} · ${formatDateShort(occurredOn)}`,
+          amount: parsed,
+          signedDelta,
+          occurredOn,
+          kind,
+          accountId,
+          accountName: selectedAccount?.name ?? null,
+          budgetItemId: kind === 'income' ? null : budgetItemId,
+          budgetItemName: selectedItem?.name ?? null,
+        },
+      })
+      show('Tersimpan di perangkat (menunggu sinkronisasi)', 'hard-drive')
+      setLastMessage('Tersimpan di perangkat ("Menunggu sinkronisasi"). Saldo sementara sudah memuat draf ini dan akan dikirim sekali saat online.')
+      setAmount('')
+      setDescription('')
+      setNote('')
+      setRefundOfEventId('')
+      setOperationId(freshOperationId())
+    }
+
     try {
+      if (!isOnline) {
+        await queueDetailDraft()
+        return
+      }
       if (kind === 'adjustment') {
         const result = await apiFetch<EventMutationResult>('/api/adjustments', {
           method: 'POST',
@@ -402,6 +540,13 @@ function DetailEventForm({
       setOperationId(freshOperationId())
       onSaved()
     } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        markOfflineFromNetworkError()
+        if (kind !== 'adjustment') {
+          await queueDetailDraft()
+          return
+        }
+      }
       setError(errorMessage(err))
       // Keep the same operationId so a retry after a lost response is idempotent.
     } finally {
@@ -588,10 +733,32 @@ function DetailEventForm({
           <div>{lastMessage}</div>
         </div>
       ) : null}
+      {!isOnline && kind !== 'adjustment' ? (
+        <div className="banner warn" data-testid="tx-offline-notice" style={{ padding: '10px 12px' }}>
+          <Icon name="hard-drive" />
+          <small>
+            Offline: transaksi detail baru disimpan di perangkat dengan ID operasi unik agar tidak ganda saat
+            tersambung kembali.
+          </small>
+        </div>
+      ) : null}
+      {!isOnline && kind === 'adjustment' ? (
+        <div className="banner warn" data-testid="tx-offline-locked" style={{ padding: '10px 12px' }}>
+          <Icon name="lock" />
+          <small>
+            Koreksi saldo memerlukan koneksi online agar perubahan saldo rekening terverifikasi di server.
+          </small>
+        </div>
+      ) : null}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        <button type="submit" className="btn primary" disabled={busy || closed} data-testid="tx-submit">
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={busy || closed || (!isOnline && kind === 'adjustment')}
+          data-testid="tx-submit"
+        >
           <Icon name="check" />
-          {busy ? 'Menyimpan...' : 'Simpan transaksi'}
+          {busy ? 'Menyimpan...' : !isOnline && kind !== 'adjustment' ? 'Simpan ke antrean lokal' : 'Simpan transaksi'}
         </button>
       </div>
     </form>
@@ -605,10 +772,12 @@ function DetailEventForm({
 function TransferForm({
   workspace,
   closed,
+  isOnline,
   onSaved,
 }: {
   workspace: BudgetWorkspace
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const { show } = useToast()
@@ -844,8 +1013,22 @@ function TransferForm({
           <div>{lastMessage}</div>
         </div>
       ) : null}
+      {!isOnline ? (
+        <div className="banner warn" data-testid="transfer-offline-locked" style={{ padding: '10px 12px' }}>
+          <Icon name="lock" />
+          <small>
+            Transfer antar-rekening memerlukan koneksi online pada MVP agar perpindahan dua sisi tercatat atomik
+            di server.
+          </small>
+        </div>
+      ) : null}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        <button type="submit" className="btn primary" disabled={busy || closed} data-testid="transfer-submit">
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={busy || closed || !isOnline}
+          data-testid="transfer-submit"
+        >
           <Icon name="check" />
           {busy ? 'Menyimpan...' : 'Simpan transfer'}
         </button>
@@ -975,11 +1158,13 @@ function SummaryTotalForm({
   workspace,
   initialItemId,
   closed,
+  isOnline,
   onSaved,
 }: {
   workspace: BudgetWorkspace
   initialItemId: string | null
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const items = workspace.items.filter(
@@ -1032,6 +1217,7 @@ function SummaryTotalForm({
           month={workspace.month}
           today={workspace.today}
           closed={closed}
+          isOnline={isOnline}
           onSaved={onSaved}
         />
       ) : null}
@@ -1044,15 +1230,18 @@ function SummaryTotalInner({
   month,
   today,
   closed,
+  isOnline,
   onSaved,
 }: {
   item: BudgetItemView
   month: string
   today: string
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const { show } = useToast()
+  const { queueOperation, markOfflineFromNetworkError } = useSync()
   const currentReport = item.reports.find((report) => report.isCurrent) ?? null
   const [amount, setAmount] = useState(
     currentReport?.reportedTotal !== null && currentReport?.reportedTotal !== undefined
@@ -1076,15 +1265,54 @@ function SummaryTotalInner({
   const parsedAmount = parseRupiah(amount)
   const amountValid = parsedAmount !== null && parsedAmount >= 0
   const inputKey = `${item.id}|${parsedAmount ?? 'invalid'}|${conditionDate}`
+  const offlinePreview: SummaryPreviewResult | null =
+    !isOnline && amountValid && parsedAmount !== null && conditionDate && !closed
+      ? (() => {
+          const previous = currentReport?.computedRealization ?? null
+          return {
+            itemId: item.id,
+            method: 'total',
+            plannedAmount: item.plannedAmount,
+            currentBudget: item.currentBudget,
+            previousRealization: previous,
+            previousConditionDate: currentReport?.conditionDate ?? null,
+            previousReportedTotal: currentReport?.reportedTotal ?? null,
+            previousReportedRemaining: currentReport?.reportedRemaining ?? null,
+            reportedTotal: parsedAmount,
+            reportedRemaining: null,
+            computedRealization: parsedAmount,
+            deltaFromPrevious: previous === null ? null : parsedAmount - previous,
+            varianceToPlan: item.plannedAmount - parsedAmount,
+            varianceToCurrent: item.currentBudget - parsedAmount,
+            overPlan: parsedAmount > item.plannedAmount,
+            overCurrent: parsedAmount > item.currentBudget,
+            isNegative: false,
+            negativeMessage: null,
+            adjustmentDelta: null,
+            accountId: null,
+            accountBalanceAfter: null,
+            openingBalance: null,
+            totalInflows: null,
+            totalNonSpendOutflows: null,
+            inflows: [],
+            nonSpendOutflows: [],
+            conditionDate,
+            baseRevision: item.reportRevision,
+            staleWarning: null,
+          }
+        })()
+      : null
   const activePreview =
-    previewState && previewState.key === inputKey ? previewState.result ?? null : null
-  const activeError = previewState && previewState.key === inputKey ? previewState.error ?? null : null
-  const previewLoading = amountValid && conditionDate !== '' && !activePreview && !activeError && !closed
+    offlinePreview ?? (previewState && previewState.key === inputKey ? previewState.result ?? null : null)
+  const activeError =
+    isOnline && previewState && previewState.key === inputKey ? previewState.error ?? null : null
+  const previewLoading =
+    isOnline && amountValid && conditionDate !== '' && !activePreview && !activeError && !closed
 
   useEffect(() => {
-    if (!amountValid || parsedAmount === null || !conditionDate || closed) return
-    let active = true
+    if (!isOnline || !amountValid || parsedAmount === null || !conditionDate || closed) return
     const key = `${item.id}|${parsedAmount}|${conditionDate}`
+    let active = true
     apiFetch<SummaryPreviewResult>('/api/summary-reports/preview', {
       method: 'POST',
       body: { itemId: item.id, method: 'total', reportedTotal: parsedAmount, conditionDate },
@@ -1095,12 +1323,16 @@ function SummaryTotalInner({
       })
       .catch((err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          return
+        }
         setPreviewState({ key, error: errorMessage(err) })
       })
     return () => {
       active = false
     }
-  }, [item.id, parsedAmount, amountValid, conditionDate, closed])
+  }, [item.id, parsedAmount, amountValid, conditionDate, closed, isOnline, markOfflineFromNetworkError])
 
   function touch() {
     setOperationId(freshOperationId())
@@ -1113,7 +1345,51 @@ function SummaryTotalInner({
     if (!activePreview || parsedAmount === null) return
     setBusy(true)
     setError(null)
+    const baseRev = baseRevisionOverride ?? overrideBaseRevision ?? activePreview.baseRevision
+    const queueTotalDraft = async () => {
+      await queueOperation({
+        operationId,
+        type: 'summary_report_create',
+        payload: {
+          operationId,
+          itemId: item.id,
+          method: 'total',
+          reportedTotal: parsedAmount,
+          conditionDate,
+          note: note.trim() || null,
+          baseRevision: baseRev,
+        },
+        queuedAt: new Date().toISOString(),
+        status: 'pending',
+        display: {
+          title: `${item.name} · Pembaruan ringkas`,
+          subtitle: `Total kumulatif ${formatDateShort(conditionDate)}`,
+          amount: parsedAmount,
+          signedDelta: 0,
+          occurredOn: conditionDate,
+          kind: 'summary_total',
+          accountId: null,
+          accountName: null,
+          budgetItemId: item.id,
+          budgetItemName: item.name,
+          conditionDate,
+          method: 'total',
+        },
+      })
+      show('Laporan disimpan ke antrean lokal', 'hard-drive')
+      setLastMessage(
+        `Laporan ${formatRupiah(parsedAmount)} disimpan di perangkat ("Menunggu sinkronisasi") dari revisi v${baseRev}.`,
+      )
+      setConflict(null)
+      setOverrideBaseRevision(null)
+      setOperationId(freshOperationId())
+    }
+
     try {
+      if (!isOnline) {
+        await queueTotalDraft()
+        return
+      }
       const result = await apiFetch<SummaryReportResult>('/api/summary-reports', {
         method: 'POST',
         body: {
@@ -1122,7 +1398,7 @@ function SummaryTotalInner({
           reportedTotal: parsedAmount,
           conditionDate,
           note: note.trim() || null,
-          baseRevision: baseRevisionOverride ?? overrideBaseRevision ?? activePreview.baseRevision,
+          baseRevision: baseRev,
           operationId,
         },
       })
@@ -1137,6 +1413,11 @@ function SummaryTotalInner({
       setOperationId(freshOperationId())
       onSaved()
     } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        markOfflineFromNetworkError()
+        await queueTotalDraft()
+        return
+      }
       const conflictInfo = readConflict(err, parsedAmount, conditionDate)
       if (conflictInfo) {
         setConflict(conflictInfo)
@@ -1376,11 +1657,13 @@ function SummaryPocketForm({
   workspace,
   initialItemId,
   closed,
+  isOnline,
   onSaved,
 }: {
   workspace: BudgetWorkspace
   initialItemId: string | null
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const items = workspace.items.filter(
@@ -1432,6 +1715,7 @@ function SummaryPocketForm({
           item={selected}
           workspace={workspace}
           closed={closed}
+          isOnline={isOnline}
           onSaved={onSaved}
         />
       ) : null}
@@ -1443,14 +1727,17 @@ function SummaryPocketInner({
   item,
   workspace,
   closed,
+  isOnline,
   onSaved,
 }: {
   item: BudgetItemView
   workspace: BudgetWorkspace
   closed: boolean
+  isOnline: boolean
   onSaved: () => void
 }) {
   const { show } = useToast()
+  const { queueOperation, markOfflineFromNetworkError } = useSync()
   const currentReport = item.reports.find((report) => report.isCurrent) ?? null
   const pocketAccount = workspace.accounts.find((account) => account.id === item.pocketAccountId) ?? null
   const [remaining, setRemaining] = useState(
@@ -1476,15 +1763,61 @@ function SummaryPocketInner({
   const parsedRemaining = parseRupiah(remaining)
   const remainingValid = parsedRemaining !== null && parsedRemaining >= 0
   const inputKey = `${item.id}|${parsedRemaining ?? 'invalid'}|${conditionDate}`
-  const activePreview = previewState && previewState.key === inputKey ? previewState.result ?? null : null
-  const activeError = previewState && previewState.key === inputKey ? previewState.error ?? null : null
+  const offlinePreview: SummaryPreviewResult | null =
+    !isOnline && remainingValid && parsedRemaining !== null && conditionDate && !closed
+      ? (() => {
+          const opening = pocketAccount?.openingBalance ?? 0
+          const inflows = item.fundedAmount
+          const outflows = 0
+          const inferred = opening + inflows - outflows - parsedRemaining
+          const isNegative = inferred < 0
+          const previous = currentReport?.computedRealization ?? null
+          return {
+            itemId: item.id,
+            method: 'pocket',
+            plannedAmount: item.plannedAmount,
+            currentBudget: item.currentBudget,
+            previousRealization: previous,
+            previousConditionDate: currentReport?.conditionDate ?? null,
+            previousReportedTotal: currentReport?.reportedTotal ?? null,
+            previousReportedRemaining: currentReport?.reportedRemaining ?? null,
+            reportedTotal: null,
+            reportedRemaining: parsedRemaining,
+            computedRealization: isNegative ? null : inferred,
+            deltaFromPrevious: isNegative || previous === null ? null : inferred - previous,
+            varianceToPlan: isNegative ? null : item.plannedAmount - inferred,
+            varianceToCurrent: isNegative ? null : item.currentBudget - inferred,
+            overPlan: !isNegative && inferred > item.plannedAmount,
+            overCurrent: !isNegative && inferred > item.currentBudget,
+            isNegative,
+            negativeMessage: isNegative
+              ? 'Hasil pemakaian negatif pada hitungan lokal. Periksa saldo atau dana masuk sebelum menyimpan.'
+              : null,
+            adjustmentDelta: null,
+            accountId: item.pocketAccountId,
+            accountBalanceAfter: null,
+            openingBalance: opening,
+            totalInflows: inflows,
+            totalNonSpendOutflows: outflows,
+            inflows: inflows > 0 ? [inflows] : [],
+            nonSpendOutflows: [],
+            conditionDate,
+            baseRevision: item.reportRevision,
+            staleWarning: null,
+          }
+        })()
+      : null
+  const activePreview =
+    offlinePreview ?? (previewState && previewState.key === inputKey ? previewState.result ?? null : null)
+  const activeError =
+    isOnline && previewState && previewState.key === inputKey ? previewState.error ?? null : null
   const previewLoading =
-    remainingValid && conditionDate !== '' && !activePreview && !activeError && !closed
+    isOnline && remainingValid && conditionDate !== '' && !activePreview && !activeError && !closed
 
   useEffect(() => {
-    if (!remainingValid || parsedRemaining === null || !conditionDate || closed) return
-    let active = true
+    if (!isOnline || !remainingValid || parsedRemaining === null || !conditionDate || closed) return
     const key = `${item.id}|${parsedRemaining}|${conditionDate}`
+    let active = true
     apiFetch<SummaryPreviewResult>('/api/summary-reports/preview', {
       method: 'POST',
       body: { itemId: item.id, method: 'pocket', reportedRemaining: parsedRemaining, conditionDate },
@@ -1495,12 +1828,16 @@ function SummaryPocketInner({
       })
       .catch((err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          return
+        }
         setPreviewState({ key, error: errorMessage(err) })
       })
     return () => {
       active = false
     }
-  }, [item.id, parsedRemaining, remainingValid, conditionDate, closed])
+  }, [item.id, parsedRemaining, remainingValid, conditionDate, closed, isOnline, markOfflineFromNetworkError])
 
   function touch() {
     setOperationId(freshOperationId())
@@ -1513,7 +1850,51 @@ function SummaryPocketInner({
     if (!activePreview || parsedRemaining === null) return
     setBusy(true)
     setError(null)
+    const baseRev = baseRevisionOverride ?? overrideBaseRevision ?? activePreview.baseRevision
+    const queuePocketDraft = async () => {
+      await queueOperation({
+        operationId,
+        type: 'summary_report_create',
+        payload: {
+          operationId,
+          itemId: item.id,
+          method: 'pocket',
+          reportedRemaining: parsedRemaining,
+          conditionDate,
+          note: note.trim() || null,
+          baseRevision: baseRev,
+        },
+        queuedAt: new Date().toISOString(),
+        status: 'pending',
+        display: {
+          title: `${item.name} · Sisa kantong`,
+          subtitle: `Sisa dana ${formatDateShort(conditionDate)}`,
+          amount: parsedRemaining,
+          signedDelta: 0,
+          occurredOn: conditionDate,
+          kind: 'summary_pocket',
+          accountId: item.pocketAccountId,
+          accountName: item.pocketAccountName,
+          budgetItemId: item.id,
+          budgetItemName: item.name,
+          conditionDate,
+          method: 'pocket',
+        },
+      })
+      show('Laporan sisa kantong disimpan ke antrean lokal', 'hard-drive')
+      setLastMessage(
+        `Sisa kantong ${formatRupiah(parsedRemaining)} disimpan di perangkat ("Menunggu sinkronisasi") dari revisi v${baseRev}.`,
+      )
+      setConflict(null)
+      setOverrideBaseRevision(null)
+      setOperationId(freshOperationId())
+    }
+
     try {
+      if (!isOnline) {
+        await queuePocketDraft()
+        return
+      }
       const result = await apiFetch<SummaryReportResult>('/api/summary-reports', {
         method: 'POST',
         body: {
@@ -1522,7 +1903,7 @@ function SummaryPocketInner({
           reportedRemaining: parsedRemaining,
           conditionDate,
           note: note.trim() || null,
-          baseRevision: baseRevisionOverride ?? overrideBaseRevision ?? activePreview.baseRevision,
+          baseRevision: baseRev,
           operationId,
         },
       })
@@ -1537,6 +1918,11 @@ function SummaryPocketInner({
       setOperationId(freshOperationId())
       onSaved()
     } catch (err) {
+      if (!(err instanceof ApiClientError)) {
+        markOfflineFromNetworkError()
+        await queuePocketDraft()
+        return
+      }
       const conflictInfo = readConflict(err, parsedRemaining, conditionDate)
       if (conflictInfo) {
         setConflict(conflictInfo)

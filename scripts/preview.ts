@@ -12,6 +12,8 @@ import path from 'node:path'
 import type { AppEnv } from '../src/server/env'
 import { applyMigrations, createBunSqliteD1 } from './bun-d1'
 import { BunMemoryKv } from './bun-kv'
+import { BunMemoryQueue } from './bun-queue'
+import { BunMemoryR2 } from './bun-r2'
 import { createFakeGoogleProvider, type FakeGoogleAccount } from './fake-google'
 
 const root = path.resolve(import.meta.dir, '..')
@@ -90,6 +92,8 @@ const fakeGoogle = await createFakeGoogleProvider({
 const env = {
   DB: db as unknown as D1Database,
   OAUTH_KV: new BunMemoryKv() as unknown as KVNamespace,
+  BACKUPS: new BunMemoryR2() as unknown as R2Bucket,
+  JOBS_QUEUE: new BunMemoryQueue() as unknown as Queue,
   APP_NAME: pick('APP_NAME') ?? 'AzBudget',
   APP_ENV: pick('APP_ENV') ?? 'preview',
   GOOGLE_CLIENT_ID: fakeGoogle.clientId,

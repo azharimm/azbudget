@@ -78,7 +78,7 @@ function requireRefs(
   }
 }
 
-function assertImportReferences(data: ImportBackupDataParsed): void {
+export function assertImportReferences(data: ImportBackupDataParsed): void {
   const periodIds = new Set(data.budgetPeriods.map((row) => row.id))
   const itemIds = new Set(data.budgetItems.map((row) => row.id))
   const accountIds = new Set(data.accounts.map((row) => row.id))

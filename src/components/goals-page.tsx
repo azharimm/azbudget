@@ -3,9 +3,11 @@ import { EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { ACCOUNT_TYPE_LABEL } from '@/components/phase3-labels'
 import { useLocale } from '@/components/providers/locale-provider'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { Modal } from '@/components/ui/modal'
-import { apiFetch, errorMessage } from '@/lib/api'
+import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { formatDateShort, formatMonthShort } from '@/lib/format-date'
 import { formatRupiah, parseRupiah } from '@/shared/format'
 import {
@@ -69,6 +71,7 @@ function meterWidth(goal: GoalView): number {
 export function GoalsPage() {
   const { t } = useLocale()
   const { show } = useToast()
+  const { isOnline, saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
   const [workspace, setWorkspace] = useState<GoalsWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -83,18 +86,29 @@ export function GoalsPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        void saveSnapshot('goals', data)
         setError(null)
         setLoading(false)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const cached = await loadSnapshot('goals')
+          if (cached && active) {
+            setWorkspace(cached.data)
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
         setError(errorMessage(err))
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [tick])
+  }, [loadSnapshot, markOfflineFromNetworkError, saveSnapshot, snapshotsTick, tick])
 
   function retryLoad() {
     setLoading(true)
@@ -185,16 +199,33 @@ export function GoalsPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <SyncStatusChip timezone={workspace.household.timezone} testId="goals-sync-chip" />
           <button
             type="button"
             className="btn primary"
             data-testid="goals-add"
+            disabled={!isOnline}
             onClick={() => setModal({ kind: 'goal', goal: null })}
           >
             <Icon name="plus" />
             {t('Add goal', 'Tambah tujuan')}
           </button>
         </div>
+      </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners timezone={workspace.household.timezone} />
+        {!isOnline ? (
+          <div className="banner info" data-testid="goals-offline-lock">
+            <Icon name="lock" />
+            <div>
+              <b>Alokasi dan pemakaian dana tujuan hanya tersedia saat online.</b>
+              <span className="muted" style={{ display: 'block', fontSize: 13 }}>
+                Pemeriksaan saldo tersedia dilakukan secara atomik di server agar dana tidak dialokasikan dua kali.
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {workspace.shortfalls.length > 0 ? (

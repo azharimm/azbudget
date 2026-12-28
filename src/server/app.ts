@@ -5,6 +5,7 @@ import type { AppEnv } from './env'
 import { AppError, isAppError } from '@/shared/errors'
 import { LIMITS } from '@/shared/constants'
 import { dateInTimeZone } from '@/shared/calendar'
+import { csvExportScopeSchema } from '@/shared/phase6'
 import {
   OAUTH_STATE_TTL_SECONDS,
   SESSION_COOKIE,
@@ -97,6 +98,15 @@ import {
   createManualAsset,
   createManualLiability,
   createLiabilitySnapshot,
+  pullSyncChanges,
+  pushSyncOperations,
+  exportHouseholdBackup,
+  exportHouseholdCsv,
+  previewHouseholdImport,
+  commitHouseholdImport,
+  getHouseholdEmptyStatus,
+  createEmptyHousehold,
+  deleteHouseholdSpace,
   type AuthenticatedIdentity,
 } from './services'
 
@@ -234,7 +244,7 @@ app.get('/api/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 5,
+    phase: 6,
     time: new Date().toISOString(),
   }),
 )
@@ -1055,6 +1065,189 @@ app.get('/api/summary', requireAuth, async (c) => {
     nowMs: Date.now(),
   })
   return c.json(summary)
+})
+
+// ---------------------------------------------------------------------------
+// Phase 6: foreground sync, export/import, empty household, delete space
+// ---------------------------------------------------------------------------
+
+app.post('/api/households', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const body = await readJsonBody(c.req.raw)
+  const household = await createEmptyHousehold(c.env.DB, {
+    userId: auth.user.id,
+    rawInput: body,
+    nowMs: Date.now(),
+  })
+  return c.json({ household }, 201)
+})
+
+app.delete('/api/household', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await deleteHouseholdSpace(c.env.DB, {
+    householdId: membership.household.id,
+    actorUserId: auth.user.id,
+    rawInput: body,
+    nowMs: Date.now(),
+  })
+  return c.json(result)
+})
+
+app.get('/api/household/empty-status', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const status = await getHouseholdEmptyStatus(c.env.DB, membership.household.id)
+  return c.json(status)
+})
+
+app.get('/api/sync/pull', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const sinceRaw = queryText(c.req.query('since'))
+  const since = sinceRaw !== undefined ? Number.parseInt(sinceRaw, 10) : 0
+  if (sinceRaw !== undefined && (!Number.isFinite(since) || since < 0)) {
+    throw new AppError('VALIDATION_ERROR', 'Parameter since harus berupa angka non-negatif.')
+  }
+  const result = await pullSyncChanges(c.env.DB, {
+    householdId: membership.household.id,
+    timezone: membership.household.timezone,
+    since,
+    nowMs: Date.now(),
+  })
+  return c.json(result)
+})
+
+app.post('/api/sync/push', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await pushSyncOperations(c.env.DB, {
+    householdId: membership.household.id,
+    actorUserId: auth.user.id,
+    timezone: membership.household.timezone,
+    rawBody: body,
+    nowMs: Date.now(),
+  })
+  return c.json(result)
+})
+
+app.get('/api/export', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  await enforceRateLimit(c.env.DB, {
+    scope: 'backup:export',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 30,
+    windowSeconds: 600,
+  })
+  const format = queryText(c.req.query('format')) ?? 'json'
+  const nowMs = Date.now()
+  const today = dateInTimeZone(nowMs, membership.household.timezone)
+
+  if (format === 'csv') {
+    const scopeInput = queryText(c.req.query('scope')) ?? 'transactions'
+    const parsedScope = csvExportScopeSchema.safeParse(scopeInput)
+    if (!parsedScope.success) {
+      throw new AppError('VALIDATION_ERROR', 'Parameter scope CSV harus transactions atau budget.')
+    }
+    const csv = await exportHouseholdCsv(c.env.DB, {
+      householdId: membership.household.id,
+      scope: parsedScope.data,
+      month: queryText(c.req.query('month')) ?? null,
+      nowMs,
+    })
+    return new Response(csv.content, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${csv.filename}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-AzBudget-Export-Notice': 'CSV bukan cadangan pemulihan penuh',
+      },
+    })
+  }
+
+  if (format !== 'json') {
+    throw new AppError('VALIDATION_ERROR', 'Format ekspor harus json atau csv.')
+  }
+
+  const backup = await exportHouseholdBackup(c.env.DB, {
+    householdId: membership.household.id,
+    nowMs,
+  })
+  const filename = `azbudget-backup-v1-${today}.json`
+  return new Response(JSON.stringify(backup, null, 2), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+})
+
+app.post('/api/import/preview', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  await enforceRateLimit(c.env.DB, {
+    scope: 'backup:import',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 30,
+    windowSeconds: 600,
+  })
+
+  const rawText = await c.req.raw.text()
+  const rawBytes = new TextEncoder().encode(rawText).byteLength
+  if (rawBytes > LIMITS.importMaxBytes) {
+    throw new AppError('VALIDATION_ERROR', 'Ukuran file impor melebihi batas maksimum 10 MiB.')
+  }
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(rawText) as unknown
+  } catch {
+    throw new AppError('VALIDATION_ERROR', 'File cadangan harus berupa JSON yang valid.')
+  }
+
+  const payload =
+    parsedJson !== null &&
+    typeof parsedJson === 'object' &&
+    !Array.isArray(parsedJson) &&
+    'backup' in (parsedJson as Record<string, unknown>)
+      ? (parsedJson as Record<string, unknown>).backup
+      : parsedJson
+
+  const preview = await previewHouseholdImport(c.env.DB, c.env.OAUTH_KV, {
+    householdId: membership.household.id,
+    actorUserId: auth.user.id,
+    rawPayload: payload,
+    rawByteLength: rawBytes,
+    nowMs: Date.now(),
+  })
+  return c.json(preview)
+})
+
+app.post('/api/import/commit', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  await enforceRateLimit(c.env.DB, {
+    scope: 'backup:import',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 30,
+    windowSeconds: 600,
+  })
+  const body = await readJsonBody(c.req.raw)
+  const result = await commitHouseholdImport(c.env.DB, c.env.OAUTH_KV, {
+    householdId: membership.household.id,
+    actorUserId: auth.user.id,
+    timezone: membership.household.timezone,
+    rawBody: body,
+    nowMs: Date.now(),
+  })
+  return c.json(result, 201)
 })
 
 // ---------------------------------------------------------------------------

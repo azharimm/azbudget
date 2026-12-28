@@ -4,7 +4,9 @@ import { EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import {
   FUNDING_SOURCE_LABEL,
   ITEM_KIND_LABEL,
@@ -12,7 +14,7 @@ import {
   rupiahDeltaClass,
 } from '@/components/phase3-labels'
 import { Modal } from '@/components/ui/modal'
-import { apiFetch, errorMessage } from '@/lib/api'
+import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import {
   formatDateShort,
   formatDateTime,
@@ -57,6 +59,7 @@ export function BudgetPage() {
   const { t } = useLocale()
   const { me } = useSession()
   const { show } = useToast()
+  const { isOnline, saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
   const [month, setMonth] = useState<string | null>(null)
   const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
@@ -79,20 +82,33 @@ export function BudgetPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        if (!month) void saveSnapshot('budget', data)
         setRemainingTreatment(data.review.remainingTreatment ?? 'keep_in_account')
         setFlaggedAccountIds(data.review.flaggedAccountIds ?? [])
         setError(null)
         setLoading(false)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const cached = await loadSnapshot('budget')
+          if (cached && active) {
+            setWorkspace(cached.data)
+            setRemainingTreatment(cached.data.review.remainingTreatment ?? 'keep_in_account')
+            setFlaggedAccountIds(cached.data.review.flaggedAccountIds ?? [])
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
         setError(errorMessage(err))
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [month, tick])
+  }, [month, tick, snapshotsTick, saveSnapshot, loadSnapshot, markOfflineFromNetworkError])
 
   function changeMonth(next: string) {
     if (!next) return
@@ -339,6 +355,7 @@ export function BudgetPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <SyncStatusChip timezone={workspace.household.timezone} testId="budget-sync-chip" />
           {closed ? (
             <span className="sync-chip danger" data-testid="budget-closed-chip">
               <Icon name="lock" />
@@ -380,6 +397,7 @@ export function BudgetPage() {
                 type="button"
                 className="btn"
                 data-testid="budget-add-item"
+                disabled={!isOnline}
                 onClick={() => setModal({ kind: 'item', item: null })}
               >
                 <Icon name="plus" />
@@ -389,7 +407,7 @@ export function BudgetPage() {
                 type="button"
                 className="btn"
                 data-testid="budget-add-funding"
-                disabled={consumptionItems.length === 0}
+                disabled={!isOnline || consumptionItems.length === 0}
                 onClick={() => setModal({ kind: 'funding', itemId: null })}
               >
                 <Icon name="plus" />
@@ -399,6 +417,7 @@ export function BudgetPage() {
                 type="button"
                 className="btn primary"
                 data-testid="budget-open-review"
+                disabled={!isOnline}
                 onClick={() => setReviewOpen(true)}
               >
                 <Icon name="check-square" />
@@ -411,6 +430,7 @@ export function BudgetPage() {
               type="button"
               className="btn primary"
               data-testid="budget-reopen"
+              disabled={!isOnline}
               onClick={() => setModal({ kind: 'reopen' })}
             >
               <Icon name="rotate-ccw" />
@@ -436,6 +456,22 @@ export function BudgetPage() {
             </button>
           ) : null}
         </div>
+      </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners timezone={workspace.household.timezone} />
+        {!isOnline ? (
+          <div className="banner info" data-testid="budget-offline-lock">
+            <Icon name="lock" />
+            <div>
+              <b>Pengaturan pos, pendanaan, review, dan tutup bulan memerlukan koneksi online.</b>
+              <span className="muted" style={{ display: 'block', fontSize: 13 }}>
+                Anda tetap bisa membaca rencana dan status laporan bulan ini dari cache lokal. Untuk mencatat
+                transaksi detail atau laporan ringkas baru saat offline, buka halaman Catat.
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {error ? (

@@ -52,17 +52,28 @@ export function formatDateShortNoYear(date: string | null | undefined): string {
   return `${parts.day} ${MONTHS_SHORT[parts.month - 1]}`
 }
 
-export function formatDateTime(dateIso: string | null | undefined): string {
+export function formatDateTime(dateIso: string | null | undefined, timeZone?: string): string {
   if (!dateIso) return ''
   const date = new Date(dateIso)
   if (Number.isNaN(date.getTime())) return dateIso
-  return new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    }).format(date)
+  } catch {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date)
+  }
 }
 
 export function nextMonthOf(month: string): string {

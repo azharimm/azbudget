@@ -8,7 +8,9 @@ import {
 } from '@/components/phase3-labels'
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
+import { useSync } from '@/components/providers/sync-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { Modal } from '@/components/ui/modal'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { formatDateShort } from '@/lib/format-date'
@@ -66,6 +68,7 @@ export function AccountsPage() {
   const { t } = useLocale()
   const { me } = useSession()
   const { show } = useToast()
+  const { isOnline, saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
   const [workspace, setWorkspace] = useState<AccountsWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -82,18 +85,29 @@ export function AccountsPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        void saveSnapshot('accounts', data)
         setError(null)
         setLoading(false)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const cached = await loadSnapshot('accounts')
+          if (cached && active) {
+            setWorkspace(cached.data)
+            setError(null)
+            setLoading(false)
+            return
+          }
+        }
         setError(errorMessage(err))
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [tick])
+  }, [loadSnapshot, markOfflineFromNetworkError, saveSnapshot, snapshotsTick, tick])
 
   function retryLoad() {
     setLoading(true)
@@ -215,11 +229,12 @@ export function AccountsPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <SyncStatusChip timezone={workspace.household.timezone} testId="accounts-sync-chip" />
           <button
             type="button"
             className="btn"
             data-testid="accounts-open-check"
-            disabled={activeAccounts.length === 0}
+            disabled={!isOnline || activeAccounts.length === 0}
             onClick={() => setModal({ kind: 'check', accountId: activeAccounts[0]?.id ?? null })}
           >
             <Icon name="check-square" />
@@ -229,12 +244,28 @@ export function AccountsPage() {
             type="button"
             className="btn primary"
             data-testid="accounts-open-wealth"
+            disabled={!isOnline}
             onClick={() => setModal({ kind: 'wealth' })}
           >
             <Icon name="plus" />
             {t('Asset / Liability', 'Tambah aset / kewajiban')}
           </button>
         </div>
+      </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners timezone={workspace.household.timezone} />
+        {!isOnline ? (
+          <div className="banner info" data-testid="accounts-offline-lock">
+            <Icon name="lock" />
+            <div>
+              <b>Perubahan rekening, aset, dan kewajiban hanya tersedia saat online.</b>
+              <span className="muted" style={{ display: 'block', fontSize: 13 }}>
+                Anda tetap bisa membaca saldo terakhir, alokasi tujuan, dan daftar aset dari cache lokal.
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {!completeness.complete ? (

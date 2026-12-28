@@ -9,9 +9,13 @@ import {
 } from '@/components/phase3-labels'
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
+import { useSync } from '@/components/providers/sync-provider'
+import { ConflictListPanel } from '@/components/conflict-cards'
+import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { formatDateShort, formatMonthLabel, formatMonthShort } from '@/lib/format-date'
 import { initialsOf, memberRoleLabel } from '@/lib/people'
+import { applyOutboxToSummary } from '@/lib/provisional'
 import { formatRupiah, formatRupiahSigned } from '@/shared/format'
 import type { BudgetWorkspace } from '@/shared/phase3'
 import type {
@@ -116,6 +120,13 @@ function goalCardInstruction(goal: GoalView): string {
 export function SummaryPage() {
   const { t } = useLocale()
   const { me, refresh } = useSession()
+  const {
+    outbox,
+    saveSnapshot,
+    loadSnapshot,
+    snapshotsTick,
+    markOfflineFromNetworkError,
+  } = useSync()
   const [workspace, setWorkspace] = useState<HouseholdSummaryView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -128,13 +139,25 @@ export function SummaryPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        setError(null)
         setLoading(false)
+        void saveSnapshot('summary', data)
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return
         if (err instanceof ApiClientError && err.code === 'FORBIDDEN' && err.details.reason === 'NO_HOUSEHOLD') {
           void refresh()
           return
+        }
+        if (!(err instanceof ApiClientError)) {
+          markOfflineFromNetworkError()
+          const cached = await loadSnapshot('summary')
+          if (cached && active) {
+            setWorkspace(cached.data)
+            setError(null)
+            setLoading(false)
+            return
+          }
         }
         setError(errorMessage(err))
         setLoading(false)
@@ -142,7 +165,7 @@ export function SummaryPage() {
     return () => {
       active = false
     }
-  }, [fetchWorkspace, refresh])
+  }, [fetchWorkspace, loadSnapshot, markOfflineFromNetworkError, refresh, saveSnapshot, snapshotsTick])
 
   async function retryLoad() {
     setLoading(true)
@@ -150,10 +173,20 @@ export function SummaryPage() {
     try {
       const data = await fetchWorkspace()
       setWorkspace(data)
+      void saveSnapshot('summary', data)
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'FORBIDDEN' && err.details.reason === 'NO_HOUSEHOLD') {
         await refresh()
         return
+      }
+      if (!(err instanceof ApiClientError)) {
+        markOfflineFromNetworkError()
+        const cached = await loadSnapshot('summary')
+        if (cached) {
+          setWorkspace(cached.data)
+          setLoading(false)
+          return
+        }
       }
       setError(errorMessage(err))
     } finally {
@@ -223,15 +256,17 @@ export function SummaryPage() {
     )
   }
 
-  const items = workspace.items
-  const period = workspace.period
-  const members = workspace.members
-  const completeness = workspace.completeness
-  const separation = workspace.separation
-  const netWorth = workspace.netWorth
+  const provisional = applyOutboxToSummary(workspace, outbox)
+  const viewWorkspace = provisional.summary
+  const items = viewWorkspace.items
+  const period = viewWorkspace.period
+  const members = viewWorkspace.members
+  const completeness = viewWorkspace.completeness
+  const separation = viewWorkspace.separation
+  const netWorth = viewWorkspace.netWorth
   const netWorthCompleteness = netWorth.completeness
   const remainingBudget = separation.consumptionPlan - separation.consumptionRealization
-  const monthShort = formatMonthShort(workspace.month)
+  const monthShort = formatMonthShort(viewWorkspace.month)
 
   function ownerLabel(ownerUserId: string | null): string {
     if (!ownerUserId) return 'Bersama'
@@ -265,6 +300,7 @@ export function SummaryPage() {
           </p>
         </div>
         <div className="topbar-acts">
+          <SyncStatusChip timezone={workspace.household.timezone} testId="summary-sync-chip" />
           <Link className="btn" to="/budget">
             <Icon name="check-square" />
             {t('Month review', 'Review bulan')}
@@ -278,6 +314,14 @@ export function SummaryPage() {
             {t('+ Record', '+ Catat')}
           </Link>
         </div>
+      </div>
+
+      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
+        <SyncStatusBanners
+          timezone={workspace.household.timezone}
+          provisionalCount={provisional.provisionalCount}
+        />
+        <ConflictListPanel timezone={workspace.household.timezone} />
       </div>
 
       <div className="banner info" style={{ marginBottom: 'var(--s4)' }}>
@@ -379,13 +423,18 @@ export function SummaryPage() {
           <span className="lbl">
             {t('Reported realization', 'Realisasi tercatat')} <Icon name="receipt" size="sm" />
           </span>
-          <strong className="val">{formatRupiah(separation.consumptionRealization)}</strong>
+          <strong className="val">
+            {formatRupiah(separation.consumptionRealization)}
+            {provisional.provisionalCount > 0 ? '*' : ''}
+          </strong>
           <span className="sub">
-            {!period
-              ? 'Belum ada periode budget'
-              : !completeness.periodComplete
-                ? `Belum lengkap: ${uncoveredPeriodParts.join(', ') || 'data belum lengkap'}`
-                : 'Termasuk pemakaian yang dilaporkan · Di luar setoran tujuan'}
+            {provisional.provisionalCount > 0
+              ? `*Sementara · Memuat ${provisional.provisionalCount} draf lokal`
+              : !period
+                ? 'Belum ada periode budget'
+                : !completeness.periodComplete
+                  ? `Belum lengkap: ${uncoveredPeriodParts.join(', ') || 'data belum lengkap'}`
+                  : 'Termasuk pemakaian yang dilaporkan · Di luar setoran tujuan'}
           </span>
         </article>
         <article
@@ -396,12 +445,16 @@ export function SummaryPage() {
             {t('Remaining vs active', 'Selisih berjalan')} <Icon name="trending-up" size="sm" />
           </span>
           <strong className="val" data-testid="summary-remaining-value">
-            {period ? formatRupiahSigned(remainingBudget) : '—'}
+            {period
+              ? `${formatRupiahSigned(remainingBudget)}${provisional.provisionalCount > 0 ? '*' : ''}`
+              : '—'}
           </strong>
           <span className="sub">
-            {completeness.periodComplete
-              ? 'Setoran tujuan dipisah di bawah'
-              : 'Perkiraan sementara; setoran tujuan dipisah di bawah'}
+            {provisional.provisionalCount > 0
+              ? '*Sementara · Menunggu sinkronisasi draf lokal'
+              : completeness.periodComplete
+                ? 'Setoran tujuan dipisah di bawah'
+                : 'Perkiraan sementara; setoran tujuan dipisah di bawah'}
           </span>
         </article>
       </section>
