@@ -1,0 +1,43 @@
+{
+  "_help": "Single source of truth for AzBudget brand tokens. Sibling family with MarkSync, AzVault, AzPDF, and AzNotes.",
+  "app_name": "AzBudget",
+  "wordmark": { "neutral": "Az", "accent": "Budget" },
+  "storage_prefix": "azbudget",
+  "tagline": "Tahu uang bulan ini tersisa berapa dan tujuan bersama sudah sampai mana, tanpa harus punya kebiasaan mencatat yang sama.",
+  "fonts": {
+    "sans": "Plus Jakarta Sans",
+    "mono": "JetBrains Mono",
+    "google_css": "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+  },
+  "icon": { "from": "#3B82F6", "to": "#1D4ED8", "glyph_light": "#FFFFFF", "glyph_accent": "#1E40AF" },
+  "family": {
+    "members": [
+      { "name": "MarkSync", "color": "#059669" },
+      { "name": "AzVault", "color": "#0F766E" },
+      { "name": "AzPDF", "color": "#DC2626" },
+      { "name": "AzNotes", "color": "#F59E0B" }
+    ]
+  },
+  "colors": {
+    "light": {
+      "canvas": "#F6F8FC", "card": "#FFFFFF", "card_2": "#F9FAFD", "rail": "#EDF1F8",
+      "line": "#DFE5F0", "line_strong": "#C7D2E3",
+      "ink": "#141824", "ink_soft": "#4A5468", "ink_mute": "#667085",
+      "brand": "#2563EB", "accent": "#1D4ED8", "accent_2": "#1E40AF", "accent_3": "#60A5FA",
+      "accent_soft": "#E0EAFF", "accent_ink": "#1E3A8A", "on_accent": "#FFFFFF",
+      "spark": "#0D9488", "spark_soft": "#CCFBF1", "spark_ink": "#115E59",
+      "ok": "#15803D", "ok_soft": "#DCFCE7", "warn": "#9A3412", "warn_soft": "#FFEDD5",
+      "danger": "#B91C1C", "danger_soft": "#FEE2E2", "info": "#1D4ED8", "info_soft": "#DBEAFE"
+    },
+    "dark": {
+      "canvas": "#0E1117", "card": "#161B24", "card_2": "#1D2430", "rail": "#12161E",
+      "line": "#273040", "line_strong": "#374357",
+      "ink": "#F3F6FC", "ink_soft": "#BAC3D4", "ink_mute": "#8F9BB0",
+      "brand": "#60A5FA", "accent": "#60A5FA", "accent_2": "#3B82F6", "accent_3": "#93C5FD",
+      "accent_soft": "#172A4D", "accent_ink": "#BFDBFE", "on_accent": "#0B162C",
+      "spark": "#2DD4BF", "spark_soft": "#0E3533", "spark_ink": "#99F6E4",
+      "ok": "#4ADE80", "ok_soft": "#10301C", "warn": "#FBBF24", "warn_soft": "#3A2A0B",
+      "danger": "#F87171", "danger_soft": "#3F1D1D", "info": "#60A5FA", "info_soft": "#172A4A"
+    }
+  }
+}

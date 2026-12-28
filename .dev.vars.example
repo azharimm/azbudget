@@ -1,0 +1,9 @@
+# Salin menjadi .dev.vars untuk pengembangan lokal (`bun run dev` / `bun run preview`).
+# Jangan pernah commit nilai asli. Di produksi, isi lewat Wrangler secrets.
+
+# Phase 0 belum membutuhkan rahasia apa pun. Variabel di bawah disiapkan untuk phase berikutnya.
+# Google OAuth Web client (Phase 2; authorized redirect URI lokal: http://localhost:3000/api/auth/callback).
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Opsional: secret HMAC khusus cookie OAuth.
+AUTH_COOKIE_SECRET=
