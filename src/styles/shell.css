@@ -1,0 +1,3 @@
+/* Small React-shell additions. Design values stay in tokens.css and the mockup CSS files. */
+button.sync-chip{cursor:pointer}
+.main:focus{outline:none}

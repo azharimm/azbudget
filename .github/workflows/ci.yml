@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  check:
+    name: Lint, typecheck, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Lint
+        run: bun run lint
+      - name: Typecheck (generates route tree first)
+        run: bun run typecheck
+      - name: Unit and worker tests
+        run: bun test tests
+
+  build-and-smoke:
+    name: Build, Worker dry-run, Playwright smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build Worker and client assets
+        run: bun run build
+      - name: Wrangler deploy dry-run
+        run: bun x wrangler deploy --config dist/server/wrangler.json --dry-run
+      - name: Install Playwright Chromium
+        run: bun x playwright install --with-deps chromium
+      - name: Playwright shell smoke against built preview
+        run: bun test e2e
+      - name: Upload shell screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-0-shell-screenshots
+          path: test-results/phase-0/
+          if-no-files-found: ignore
+          retention-days: 14

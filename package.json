@@ -1,0 +1,58 @@
+{
+  "name": "azbudget",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "AzBudget — family budget app for couples with different recording habits.",
+  "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": ">=1.4.5"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "build": "vite build",
+    "preview": "bun scripts/preview.ts",
+    "preview:build": "bun run build && bun run preview",
+    "deploy": "bun run build && wrangler deploy --config dist/server/wrangler.json",
+    "deploy:check": "bun run build && wrangler deploy --config dist/server/wrangler.json --dry-run",
+    "typecheck": "bun x tsr generate && tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "bun test tests",
+    "test:e2e": "bun run build && bun test e2e",
+    "check": "bun run lint && bun run typecheck && bun test tests",
+    "cf-typegen": "wrangler types worker-configuration.d.ts --include-runtime=false --include-main-module=false",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "icons:build": "bun scripts/build-icon-sprite.ts",
+    "capture": "bun scripts/capture-screens.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-start": "1.170.3",
+    "drizzle-orm": "0.45.4",
+    "hono": "5.0.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.72.4",
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@eslint/js": "10.0.1",
+    "@tanstack/router-cli": "1.168.4",
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.1",
+    "playwright": "1.66.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vite": "8.4.6",
+    "wrangler": "4.177.0"
+  }
+}
