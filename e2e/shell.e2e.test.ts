@@ -66,6 +66,26 @@ async function expectAttribute(locator: Locator, name: string, expected: string)
   expect(await locator.getAttribute(name)).toBe(expected)
 }
 
+/**
+ * Client-side navigation updates the URL before React commits the new route,
+ * so heading/active-link assertions always poll instead of reading once.
+ */
+async function waitForHeading(page: Page, expected: string): Promise<void> {
+  await waitUntil(
+    async () => (await page.locator('.main h1').textContent()) === expected,
+    `heading "${expected}"`,
+  )
+  expect(await page.locator('.main h1').textContent()).toBe(expected)
+}
+
+async function waitForActiveLinks(page: Page, selector: string, expected: string[]): Promise<void> {
+  await waitUntil(
+    async () => JSON.stringify(await page.locator(selector).allTextContents()) === JSON.stringify(expected),
+    `${selector} active = ${expected.join(', ')}`,
+  )
+  expect(await page.locator(selector).allTextContents()).toEqual(expected)
+}
+
 const IGNORED_CONSOLE = [/Failed to load resource: the server responded with a status of 404/]
 
 interface PageOptions {
@@ -422,14 +442,17 @@ describe('Interactions', () => {
       // SPA navigation to a placeholder route keeps the shell and the JS context.
       await page.locator('.side .slink', { hasText: 'Budget' }).click()
       await page.waitForURL('**/budget')
-      expect(await page.locator('.main h1').textContent()).toBe('Budget')
-      expect(await page.locator('.side .slink[aria-current="page"]').allTextContents()).toEqual(['Budget'])
+      await waitForHeading(page, 'Budget')
+      await waitForActiveLinks(page, '.side .slink[aria-current="page"]', ['Budget'])
       expect(await page.locator('.main').textContent()).toContain('Layar ini hadir di phase berikutnya')
       expect(await page.evaluate(() => (window as unknown as { __phase0Marker?: number }).__phase0Marker)).toBe(1)
 
       await page.goBack()
       await page.waitForURL((url) => new URL(url).pathname === '/')
-      expect(await page.locator('.main h1').textContent()).toContain('Ringkasan Keluarga')
+      await waitUntil(
+        async () => (await page.locator('.main h1').textContent())?.includes('Ringkasan Keluarga') === true,
+        'summary heading after back',
+      )
       expect(await page.evaluate(() => (window as unknown as { __phase0Marker?: number }).__phase0Marker)).toBe(1)
 
       // Every sidebar link resolves to a rendered placeholder page.
@@ -441,11 +464,8 @@ describe('Interactions', () => {
       ]
       for (const [label, heading] of routes) {
         await page.locator('.side .slink', { hasText: label }).click()
-        await waitUntil(
-          async () => (await page.locator('.main h1').textContent()) === heading,
-          `heading ${heading}`,
-        )
-        expect(await page.locator('.side .slink[aria-current="page"]').allTextContents()).toEqual([label])
+        await waitForHeading(page, heading)
+        await waitForActiveLinks(page, '.side .slink[aria-current="page"]', [label])
         await page.goBack()
         await waitUntil(async () => (await page.locator('.main h1').textContent())?.includes('Ringkasan Keluarga') === true, 'summary heading after back')
       }
@@ -551,8 +571,8 @@ describe('Mobile shell at 390px', () => {
         // Bottom tab navigation works via tap.
         await page.locator('.m-bottom .m-tab', { hasText: 'Budget' }).tap()
         await page.waitForURL('**/budget')
-        expect(await page.locator('.main h1').textContent()).toBe('Budget')
-        expect(await page.locator('.m-bottom .m-tab[aria-current="page"]').allTextContents()).toEqual(['Budget'])
+        await waitForHeading(page, 'Budget')
+        await waitForActiveLinks(page, '.m-bottom .m-tab[aria-current="page"]', ['Budget'])
         expect(await page.locator('.m-top').isVisible()).toBe(true)
       },
     )
