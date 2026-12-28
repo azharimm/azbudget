@@ -6,13 +6,14 @@ interface PhasePlaceholderProps {
   icon: string
   titleEn: string
   titleId: string
+  phase?: string
 }
 
 /**
  * Honest stand-in for screens that arrive in later phases. It exists so the
- * Phase 0 shell navigation has somewhere to go and never pretends to hold data.
+ * workspace navigation has somewhere to go and never pretends to hold data.
  */
-export function PhasePlaceholder({ icon, titleEn, titleId }: PhasePlaceholderProps) {
+export function PhasePlaceholder({ icon, titleEn, titleId, phase = 'Phase 2' }: PhasePlaceholderProps) {
   const { t } = useLocale()
 
   return (
@@ -21,7 +22,10 @@ export function PhasePlaceholder({ icon, titleEn, titleId }: PhasePlaceholderPro
         <div>
           <h1>{t(titleEn, titleId)}</h1>
           <p className="topbar-sub">
-            {t('AzBudget Phase 0 placeholder · Illustrative sample', 'Placeholder Phase 0 AzBudget · Halaman contoh')}
+            {t(
+              'AzBudget workspace · This screen arrives in a later phase',
+              'Ruang kerja AzBudget · Layar ini hadir di phase berikutnya',
+            )}
           </p>
         </div>
         <div className="topbar-acts">
@@ -37,19 +41,23 @@ export function PhasePlaceholder({ icon, titleEn, titleId }: PhasePlaceholderPro
           <h2>{t('This screen arrives in a later phase', 'Layar ini hadir di phase berikutnya')}</h2>
           <span className="eyebrow">
             <Icon name={icon} size="sm" />
-            Phase 0
+            {phase}
           </span>
         </div>
         <p className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
           {t(
-            'The workspace shell, theme and navigation are ready. Screens for recording, budgeting, goals, accounts and settings will be built against the PRD after Phase 0 is approved.',
-            'Shell aplikasi, tema, dan navigasi sudah siap. Layar catat, budget, tujuan, rekening, dan pengaturan akan dibangun sesuai PRD setelah Phase 0 disetujui.',
+            'Your account, family space, opening balances, and onboarding data are already real and stored. Recording, budgets, goals, accounts, and monthly review screens will be built against the PRD in the next phases.',
+            'Akun, ruang keluarga, saldo awal, dan data onboarding kamu sudah nyata dan tersimpan. Layar pencatatan, budget, tujuan, rekening, dan review bulanan akan dibangun sesuai PRD pada phase berikutnya.',
           )}
         </p>
         <div style={{ display: 'flex', gap: 'var(--s2)', flexWrap: 'wrap' }}>
           <Link className="btn" to="/">
             <Icon name="layout-dashboard" />
-            <span>{t('View illustrative summary', 'Lihat ringkasan contoh')}</span>
+            <span>{t('View household summary', 'Lihat ringkasan keluarga')}</span>
+          </Link>
+          <Link className="btn ghost" to="/pengaturan">
+            <Icon name="settings" />
+            <span>{t('Open Settings', 'Buka Pengaturan')}</span>
           </Link>
         </div>
       </div>

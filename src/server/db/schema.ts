@@ -73,6 +73,13 @@ export const sessions = sqliteTable(
   ],
 )
 
+export const rateLimits = sqliteTable('rate_limits', {
+  key: text('key').primaryKey(),
+  windowStart: integer('window_start').notNull(),
+  count: integer('count').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+})
+
 export const households = sqliteTable(
   'households',
   {

@@ -12,9 +12,12 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BudgetRouteImport } from './routes/budget'
 import { Route as CatatRouteImport } from './routes/catat'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PengaturanRouteImport } from './routes/pengaturan'
 import { Route as RekeningRouteImport } from './routes/rekening'
 import { Route as TujuanRouteImport } from './routes/tujuan'
+import { Route as AuthErrorRouteImport } from './routes/auth/error'
+import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -29,6 +32,11 @@ const BudgetRoute = BudgetRouteImport.update({
 const CatatRoute = CatatRouteImport.update({
   id: '/catat',
   path: '/catat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PengaturanRoute = PengaturanRouteImport.update({
@@ -46,55 +54,97 @@ const TujuanRoute = TujuanRouteImport.update({
   path: '/tujuan',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthErrorRoute = AuthErrorRouteImport.update({
+  id: '/auth/error',
+  path: '/auth/error',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/budget': typeof BudgetRoute
   '/catat': typeof CatatRoute
+  '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
   '/tujuan': typeof TujuanRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/invite/$token': typeof InviteTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/budget': typeof BudgetRoute
   '/catat': typeof CatatRoute
+  '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
   '/tujuan': typeof TujuanRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/invite/$token': typeof InviteTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/budget': typeof BudgetRoute
   '/catat': typeof CatatRoute
+  '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
   '/tujuan': typeof TujuanRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/invite/$token': typeof InviteTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/budget' | '/catat' | '/pengaturan' | '/rekening' | '/tujuan'
+    | '/'
+    | '/budget'
+    | '/catat'
+    | '/onboarding'
+    | '/pengaturan'
+    | '/rekening'
+    | '/tujuan'
+    | '/auth/error'
+    | '/invite/$token'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/budget' | '/catat' | '/pengaturan' | '/rekening' | '/tujuan'
+  to:
+    | '/'
+    | '/budget'
+    | '/catat'
+    | '/onboarding'
+    | '/pengaturan'
+    | '/rekening'
+    | '/tujuan'
+    | '/auth/error'
+    | '/invite/$token'
   id:
     | '__root__'
     | '/'
     | '/budget'
     | '/catat'
+    | '/onboarding'
     | '/pengaturan'
     | '/rekening'
     | '/tujuan'
+    | '/auth/error'
+    | '/invite/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BudgetRoute: typeof BudgetRoute
   CatatRoute: typeof CatatRoute
+  OnboardingRoute: typeof OnboardingRoute
   PengaturanRoute: typeof PengaturanRoute
   RekeningRoute: typeof RekeningRoute
   TujuanRoute: typeof TujuanRoute
+  AuthErrorRoute: typeof AuthErrorRoute
+  InviteTokenRoute: typeof InviteTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -120,6 +170,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CatatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/pengaturan': {
       id: '/pengaturan'
       path: '/pengaturan'
@@ -141,6 +198,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TujuanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/auth/error': {
+      id: '/auth/error'
+      path: '/auth/error'
+      fullPath: '/auth/error'
+      preLoaderRoute: typeof AuthErrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -148,9 +219,12 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BudgetRoute: BudgetRoute,
   CatatRoute: CatatRoute,
+  OnboardingRoute: OnboardingRoute,
   PengaturanRoute: PengaturanRoute,
   RekeningRoute: RekeningRoute,
   TujuanRoute: TujuanRoute,
+  AuthErrorRoute: AuthErrorRoute,
+  InviteTokenRoute: InviteTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

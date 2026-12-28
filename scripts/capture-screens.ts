@@ -1,10 +1,11 @@
 /**
- * Captures the Phase 0 shell screenshots used for visual comparison with
- * Leon's mockup shots (`ringkasan-default-{1440,390}{,-dark}.png`).
+ * Captures the public landing screenshots used for visual comparison with
+ * Leon's mockup (`landing.html`). The authenticated workspace is captured by
+ * the Playwright E2E suite instead, because it needs a signed-in session.
  *
  * Usage:
  *   bun run capture                         # against `bun run dev` (http://localhost:3000)
- *   bun run capture -- --base http://127.0.0.1:4173 --out test-results/phase-0
+ *   bun run capture -- --base http://127.0.0.1:4173 --out test-results/phase-2
  *
  * Mobile captures add the mockup's `shot-full` class before the full-page
  * screenshot so the 390px shots are directly comparable (780px wide at DSF 2).
@@ -22,7 +23,7 @@ function readArg(name: string): string | undefined {
 }
 
 const base = (readArg('base') ?? process.env.BASE ?? 'http://localhost:3000').replace(/\/$/, '')
-const outDir = path.resolve(readArg('out') ?? process.env.OUT ?? 'test-results/phase-0')
+const outDir = path.resolve(readArg('out') ?? process.env.OUT ?? 'test-results/phase-2')
 
 const CASES = [
   { name: '1440-light', width: 1440, height: 900, deviceScaleFactor: 1, theme: 'light', mobile: false },
@@ -46,7 +47,8 @@ try {
     const page = await context.newPage()
     const errors: string[] = []
     page.on('console', (message) => {
-      if (message.type() === 'error') errors.push(message.text())
+      // Anonymous `/api/auth/me` answers 401 by design; browsers log it.
+      if (message.type() === 'error' && !/status of 401/.test(message.text())) errors.push(message.text())
     })
     page.on('pageerror', (error) => errors.push(error.message))
 
@@ -67,17 +69,24 @@ try {
       await page.waitForTimeout(500)
     }
 
-    const file = path.join(outDir, `ringkasan-${item.name}.png`)
+    const file = path.join(outDir, `landing-${item.name}.png`)
     await page.screenshot({ path: file, fullPage: true })
-    const summary = await page.evaluate(() => ({
-      dark: document.documentElement.classList.contains('dark'),
-      themeToggle: document.querySelector<HTMLElement>('[data-theme-btn]')?.dataset.mode,
-      langSwitches: document.querySelectorAll('.langsw').length,
-      overflow: document.documentElement.scrollWidth - window.innerWidth,
-      sideWidth: Math.round(document.querySelector<HTMLElement>('.side')?.getBoundingClientRect().width ?? 0),
-      mTop: getComputedStyle(document.querySelector<HTMLElement>('.m-top')!).display,
-      mBottom: getComputedStyle(document.querySelector<HTMLElement>('.m-bottom')!).display,
-    }))
+    const summary = await page.evaluate(() => {
+      const display = (selector: string) => {
+        const element = document.querySelector<HTMLElement>(selector)
+        return element ? getComputedStyle(element).display : 'none'
+      }
+      return {
+        dark: document.documentElement.classList.contains('dark'),
+        themeToggle: document.querySelector<HTMLElement>('[data-theme-btn]')?.dataset.mode,
+        langSwitches: document.querySelectorAll('.langsw').length,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        hero: document.querySelectorAll('.lnd-hero').length,
+        side: display('.side'),
+        mTop: display('.m-top'),
+        mBottom: display('.m-bottom'),
+      }
+    })
     console.log(`${item.name}: ${path.relative(process.cwd(), file)} ${JSON.stringify(summary)}`)
     if (errors.length > 0) {
       failed = true

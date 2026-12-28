@@ -6,15 +6,18 @@ Repo ini dibangun bertahap mengikuti `docs/DEV_PLAN_AzBudget.md` (8 phase, Phase
 
 ## Status
 
-**Phase 0 dan Phase 1 selesai.** Fondasi repo, basis desain, dan mesin aturan uang + skema D1 sudah ada; UI fitur belum terhubung.
+**Phase 0, Phase 1, dan Phase 2 selesai.** Login Google, ruang keluarga dua anggota, undangan, onboarding, Ringkasan nyata, dan Pengaturan dasar sudah berjalan; fitur pencatatan/budget ada di phase berikutnya.
 
-- Shell aplikasi cocok dengan mockup Leon di 1440 px dan 390 px, tema terang dan gelap.
-- API `/api/health` berjalan di Hono dalam satu Cloudflare Worker bersama TanStack Start.
-- Phase 1 menambahkan kontrak Zod, format Rupiah, mesin aturan murni di `src/domain`, migrasi D1 `migrations/0001_init.sql`, query ber-scope `household_id`, dan service transaksi atomik (transfer, transaksi detail, laporan ringkas/kantong, alokasi tujuan, aset, kewajiban, impor cadangan).
+- Landing publik, halaman onboarding 4 langkah, halaman undangan, Ringkasan keluarga, dan Pengaturan memakai basis desain Leon di 1440 px dan 390 px, tema terang dan gelap.
+- Login Google OIDC (state, nonce, PKCE S256, verifikasi ID token via JWKS) dengan sesi cookie `HttpOnly` yang disimpan sebagai hash di tabel D1 `sessions`.
+- Ruang keluarga maksimal dua anggota aktif; undangan sekali pakai berlaku 48 jam, bisa dibatasi email, dan dapat dicabut owner. Anggota yang dicabut kehilangan akses pada permintaan berikutnya.
+- Onboarding membuat ruang keluarga, rekening bersaldo awal, pos budget bulan berjalan, tujuan beserta alokasi awal, dan undangan opsional dalam satu batch D1, tanpa data contoh.
+- API `/api/health` berjalan di Hono dalam satu Cloudflare Worker bersama TanStack Start; `/api/health` melaporkan `phase: 2`.
+- Phase 1 menyediakan kontrak Zod, format Rupiah, mesin aturan murni di `src/domain`, migrasi D1 `migrations/0001_init.sql`, query ber-scope `household_id`, dan service transaksi atomik (transfer, transaksi detail, laporan ringkas/kantong, alokasi tujuan, aset, kewajiban, impor cadangan).
 - Binding D1, KV, R2, Queue, dan Cron sudah terkonfigurasi di `wrangler.jsonc` (masih placeholder lokal).
-- Halaman `/` masih contoh statis; rute fitur belum terhubung ke service.
+- Rute Budget, Catat & Riwayat, Tujuan, dan Rekening & Aset masih placeholder Phase 3 ke atas.
 
-Rincian hasil ada di `docs/PHASE_0_VERIFICATION.md` dan `docs/PHASE_1_VERIFICATION.md`.
+Rincian hasil ada di `docs/PHASE_0_VERIFICATION.md`, `docs/PHASE_1_VERIFICATION.md`, dan `docs/PHASE_2_VERIFICATION.md`.
 
 ## Stack
 
@@ -38,11 +41,26 @@ Prasyarat: Bun 1.4.5 (lihat `packageManager`).
 
 ```bash
 bun install
-cp .dev.vars.example .dev.vars   # opsional; Phase 1 belum butuh rahasia
+cp .dev.vars.example .dev.vars   # isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET untuk login Google asli
 bun run dev                      # http://localhost:3000
+bun run preview:build            # preview lokal dengan provider Google palsu, tanpa rahasia
 ```
 
-`bun run dev` menjalankan Vite + TanStack Start di bawah Bun dengan binding D1 lokal (SQLite di `.wrangler/azbudget-dev.sqlite`). Toggle bahasa ID/EN hanya muncul di mode dev; build produksi selalu Bahasa Indonesia.
+`bun run dev` menjalankan Vite + TanStack Start di bawah Bun dengan binding D1 lokal (SQLite di `.wrangler/azbudget-dev.sqlite`) dan membaca kredensial Google dari `.dev.vars`. Toggle bahasa ID/EN hanya muncul di mode dev; build produksi selalu Bahasa Indonesia.
+
+### Login Google dan callback
+
+Callback Google ada di `/auth/google/callback`. Daftarkan pasangan origin dan redirect URI berikut di Google Cloud Console (Web client):
+
+| Origin | Redirect URI |
+| --- | --- |
+| `http://localhost:3000` | `http://localhost:3000/auth/google/callback` |
+| `https://azbudget.azhari-marzan.workers.dev` | `https://azbudget.azhari-marzan.workers.dev/auth/google/callback` |
+| `https://azbudget.azharimm.com` | `https://azbudget.azharimm.com/auth/google/callback` |
+
+Rahasia tidak pernah ditulis di repo. Untuk lokal, `.dev.vars` (gitignored) berisi `GOOGLE_CLIENT_ID` dan `GOOGLE_CLIENT_SECRET`; untuk produksi pakai `wrangler secret put`. Variabel opsional `AUTH_RATE_LIMIT_MAX`, `INVITE_PREVIEW_RATE_LIMIT_MAX`, `INVITE_ACCEPT_RATE_LIMIT_MAX` mengatur batas laju per 10 menit (default 40/60/30).
+
+`bun run preview` (`scripts/preview.ts`) tidak pernah memanggil Google asli. Preview memasang provider OIDC palsu di `/__fake-google/*` dan mengarahkan override endpoint ke sana, jadi alur OIDC, PKCE, JWKS, sesi D1, dan cookie tetap berjalan penuh secara lokal. Akun palsu yang tersedia: `owner@example.test` (Rina Pratama), `partner@example.test` (Dimas Pratama), `outsider@example.test` (Sari Lestari), `fourth@example.test` sampai `eighth@example.test`. Override endpoint (`GOOGLE_AUTH_ENDPOINT`, `GOOGLE_TOKEN_ENDPOINT`, `GOOGLE_JWKS_ENDPOINT`) hanya untuk lokal/test; build produksi memakai endpoint Google asli.
 
 ## Skrip
 
@@ -54,12 +72,12 @@ bun run dev                      # http://localhost:3000
 | `bun run preview:build` | Build lalu preview |
 | `bun run lint` | ESLint |
 | `bun run typecheck` | Generate route tree (`tsr generate`) lalu `tsc --noEmit` |
-| `bun test tests` | Unit, property, dan integrasi D1 + test Worker (Hono, Queue, Cron) |
-| `bun run test:e2e` | Build lalu smoke test Playwright terhadap preview Worker |
+| `bun test tests` | Unit, property, dan integrasi D1 + test Worker (Hono, OIDC, undangan, onboarding, Queue, Cron) |
+| `bun run test:e2e` | Build lalu E2E Playwright Phase 2 terhadap preview Worker (login palsu, onboarding, undangan, Ringkasan, Pengaturan, mobile 390 px) |
 | `bun run check` | Lint + typecheck + unit test |
 | `bun run deploy:check` | Build lalu `wrangler deploy --dry-run` |
 | `bun run deploy` | Build lalu deploy (butuh kredensial Cloudflare; belum dipakai) |
-| `bun run capture` | Ambil screenshot shell 1440/390 terang/gelap ke `test-results/phase-0/` |
+| `bun run capture` | Ambil screenshot landing publik 1440/390 terang/gelap ke `test-results/phase-2/` |
 | `bun run cf-typegen` | Regenerasi tipe binding dari `wrangler.jsonc` |
 | `bun run db:generate` | Generate migrasi Drizzle dari `src/server/db/schema.ts` |
 | `bun run db:migrate:local` | Terapkan migrasi ke D1 lokal Wrangler |
@@ -69,29 +87,31 @@ Untuk membandingkan screenshot dengan mockup:
 
 ```bash
 bun run dev &                   # atau: bun run preview:build
-bun run capture                 # hasil: test-results/phase-0/ringkasan-{1440,390}-{light,dark}.png
+bun run capture                 # hasil: test-results/phase-2/landing-{1440,390}-{light,dark}.png
 ```
+
+Screenshot workspace (Ringkasan, Pengaturan, undangan, modal, error) dihasilkan oleh `bun run test:e2e` di `test-results/phase-2/`.
 
 ## Struktur
 
 ```text
 src/
-  server.ts              # Satu Worker: /api/* -> Hono, sisanya TanStack Start, plus queue & scheduled
-  server/                # app Hono, env, lifecycle Queue/Cron, db client + schema Drizzle, queries, services
+  server.ts              # Satu Worker: /api/* dan /auth/google/callback -> Hono, sisanya TanStack Start, plus queue & scheduled
+  server/                # app Hono, auth OIDC/cookie/crypto, rate limit, env, db + schema Drizzle, queries, services
   domain/                # mesin aturan uang murni (budget, ringkas, kantong, tujuan, aset, kewajiban)
-  shared/                # kontrak Zod, konstanta, error, kalender, format Rupiah
-  routes/                # Rute TanStack: /, /budget, /catat, /tujuan, /rekening, /pengaturan
-  components/            # AppShell, Icon, toggle tema/bahasa, modal, toast, halaman contoh
-  lib/                   # theme, i18n, navigation, runtime, cx
-  styles/                # tokens.css, components.css, app.css (dari mockup) + shell.css, index.css
+  shared/                # kontrak Zod (termasuk auth.ts), konstanta, error, kalender, format Rupiah
+  routes/                # Rute TanStack: /, /onboarding, /auth/error, /invite/$token, /budget, /catat, /tujuan, /rekening, /pengaturan
+  components/            # AppShell, PublicNav, landing, onboarding, invite, Ringkasan, Pengaturan, toggle tema/bahasa, modal, toast
+  lib/                   # api client, theme, i18n, navigation, runtime, people, timezones, cx
+  styles/                # tokens.css, components.css, app.css, landing.css (dari mockup) + shell.css, index.css
 public/
   brand/ icons/ fonts/   # aset desain dari mockup + font woff2 OFL + sprite ikon
-migrations/              # migrasi SQL D1 (0001_init.sql: 26 tabel + index + trigger)
-scripts/                 # preview, adapter D1 Bun, build sprite, capture screenshot
-tests/                   # unit, property, fixture, integrasi D1 + worker test
-e2e/                     # smoke test Playwright
-docs/                    # rencana pengembangan, sumber desain, verifikasi Phase 0/1
-.github/workflows/ci.yml # CI: lint, typecheck, unit, build, dry-run, smoke Playwright
+migrations/              # migrasi SQL D1 (0001_init.sql: 26 tabel + index + trigger; 0002_rate_limits.sql)
+scripts/                 # preview + provider Google palsu, adapter D1 Bun, KV memori, build sprite, capture screenshot
+tests/                   # unit, property, fixture, integrasi D1 + worker test (auth, undangan, onboarding)
+e2e/                     # E2E Playwright Phase 2 terhadap preview Worker
+docs/                    # rencana pengembangan, sumber desain, verifikasi Phase 0/1/2
+.github/workflows/ci.yml # CI: lint, typecheck, unit, build, dry-run, E2E Playwright
 ```
 
 ## Binding Cloudflare
@@ -99,9 +119,10 @@ docs/                    # rencana pengembangan, sumber desain, verifikasi Phase
 `wrangler.jsonc` mendeklarasikan:
 
 - `DB` (D1), `OAUTH_KV` (KV), `BACKUPS` (R2), `JOBS_QUEUE` (Queue producer + consumer), dan Cron `17 3 * * *`.
+- `OAUTH_KV` menyimpan state OAuth sekali pakai (TTL 600 detik). Sesi, rate limit, pengguna, ruang keluarga, undangan, dan data onboarding ada di D1.
 - ID di file itu adalah placeholder lokal (`azbudget-local`, UUID nol). ID resource asli untuk staging/produksi diisi saat akun Cloudflare tersedia.
-- Rahasia tidak pernah ditulis di repo. Untuk lokal, salin `.dev.vars.example` menjadi `.dev.vars`; untuk produksi pakai `wrangler secret put`.
-- Di `bun run dev`, `#azbudget-dev-env` di-alias ke `src/server/dev-env.bun.ts` (D1 SQLite lokal). Build Cloudflare, preview, dan test memakai `src/server/dev-env.stub.ts`.
+- Rahasia tidak pernah ditulis di repo. Untuk lokal, salin `.dev.vars.example` menjadi `.dev.vars`; untuk produksi pakai `wrangler secret put GOOGLE_CLIENT_ID` dan `wrangler secret put GOOGLE_CLIENT_SECRET`.
+- Di `bun run dev`, `#azbudget-dev-env` di-alias ke `src/server/dev-env.bun.ts` (D1 SQLite lokal + KV memori). Build Cloudflare, preview, dan test memakai `src/server/dev-env.stub.ts`; preview menambah provider Google palsu sendiri.
 
 ## Desain
 

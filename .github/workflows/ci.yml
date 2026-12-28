@@ -51,13 +51,13 @@ jobs:
         run: bun x wrangler deploy --config dist/server/wrangler.json --dry-run
       - name: Install Playwright Chromium
         run: bun x playwright install --with-deps chromium
-      - name: Playwright shell smoke against built preview
+      - name: Playwright Phase 2 E2E against built preview
         run: bun test e2e
-      - name: Upload shell screenshots
+      - name: Upload Phase 2 screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: phase-0-shell-screenshots
-          path: test-results/phase-0/
+          name: phase-2-screenshots
+          path: test-results/phase-2/
           if-no-files-found: ignore
           retention-days: 14

@@ -34,3 +34,20 @@ export function isValidIanaTimeZone(value: string): boolean {
     return false
   }
 }
+
+/** Local calendar date (`YYYY-MM-DD`) for a timestamp in an IANA timezone. */
+export function dateInTimeZone(nowMs: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(nowMs))
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+/** Local month key (`YYYY-MM`) for a timestamp in an IANA timezone. */
+export function monthInTimeZone(nowMs: number, timeZone: string): string {
+  return dateInTimeZone(nowMs, timeZone).slice(0, 7)
+}

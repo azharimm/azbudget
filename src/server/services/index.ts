@@ -1,7 +1,8 @@
 /**
- * Phase 1 atomic services. Each public function validates its input with the
- * shared Zod contract, checks idempotency by `(householdId, operationId)`, and
- * writes all effects in one D1 `batch()` transaction.
+ * Atomic services. Each public function validates its input with the shared
+ * Zod contract, enforces household scope, and writes all effects in one D1
+ * `batch()` transaction. Phase 1 covers money rules; Phase 2 adds identity,
+ * invitations, onboarding, and household settings.
  */
 export * from './events'
 export * from './transfer'
@@ -12,3 +13,7 @@ export * from './liabilities'
 export * from './import'
 export * from './pocket-inference'
 export * from './pocket-review'
+export * from './auth'
+export * from './invitations'
+export * from './onboarding'
+export * from './household'

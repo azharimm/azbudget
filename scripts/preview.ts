@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { AppEnv } from '../src/server/env'
 import { applyMigrations, createBunSqliteD1 } from './bun-d1'
+import { BunMemoryKv } from './bun-kv'
+import { createFakeGoogleProvider, type FakeGoogleAccount } from './fake-google'
 
 const root = path.resolve(import.meta.dir, '..')
 const clientDir = path.join(root, 'dist/client')
@@ -59,10 +61,45 @@ if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true })
 const db = createBunSqliteD1(dbPath)
 applyMigrations(db, path.join(root, 'migrations'))
 
+const previewBaseUrl = `http://127.0.0.1:${port}`
+
+/**
+ * Local preview never talks to real Google. It mounts the same fake OIDC
+ * provider used by tests at /__fake-google/* and points the Worker's optional
+ * endpoint overrides there, while keeping the client id/secret from
+ * `.dev.vars`/env (or local-only fallbacks) so the real OIDC code path runs.
+ */
+const FAKE_GOOGLE_ACCOUNTS: FakeGoogleAccount[] = [
+  { sub: 'preview-owner', email: 'owner@example.test', name: 'Rina Pratama' },
+  { sub: 'preview-partner', email: 'partner@example.test', name: 'Dimas Pratama' },
+  { sub: 'preview-outsider', email: 'outsider@example.test', name: 'Sari Lestari' },
+  { sub: 'preview-fourth', email: 'fourth@example.test', name: 'Bima Saputra' },
+  { sub: 'preview-fifth', email: 'fifth@example.test', name: 'Nadia Kusuma' },
+  { sub: 'preview-sixth', email: 'sixth@example.test', name: 'Arif Hidayat' },
+  { sub: 'preview-seventh', email: 'seventh@example.test', name: 'Maya Anggraini' },
+  { sub: 'preview-eighth', email: 'eighth@example.test', name: 'Fajar Nugroho' },
+]
+
+const fakeGoogle = await createFakeGoogleProvider({
+  clientId: pick('GOOGLE_CLIENT_ID') ?? 'azbudget-local-fake-client',
+  clientSecret: pick('GOOGLE_CLIENT_SECRET') ?? 'azbudget-local-fake-secret',
+  baseUrl: previewBaseUrl,
+  accounts: FAKE_GOOGLE_ACCOUNTS,
+})
+
 const env = {
   DB: db as unknown as D1Database,
+  OAUTH_KV: new BunMemoryKv() as unknown as KVNamespace,
   APP_NAME: pick('APP_NAME') ?? 'AzBudget',
   APP_ENV: pick('APP_ENV') ?? 'preview',
+  GOOGLE_CLIENT_ID: fakeGoogle.clientId,
+  GOOGLE_CLIENT_SECRET: pick('GOOGLE_CLIENT_SECRET') ?? 'azbudget-local-fake-secret',
+  GOOGLE_AUTH_ENDPOINT: fakeGoogle.authorizationEndpoint,
+  GOOGLE_TOKEN_ENDPOINT: fakeGoogle.tokenEndpoint,
+  GOOGLE_JWKS_ENDPOINT: fakeGoogle.jwksEndpoint,
+  AUTH_RATE_LIMIT_MAX: pick('AUTH_RATE_LIMIT_MAX'),
+  INVITE_PREVIEW_RATE_LIMIT_MAX: pick('INVITE_PREVIEW_RATE_LIMIT_MAX'),
+  INVITE_ACCEPT_RATE_LIMIT_MAX: pick('INVITE_ACCEPT_RATE_LIMIT_MAX'),
 } as unknown as AppEnv
 
 const workerModule = (await import(serverEntryPath)) as {
@@ -124,6 +161,8 @@ const server = Bun.serve({
   hostname: '127.0.0.1',
   async fetch(request) {
     const url = new URL(request.url)
+    const fakeResponse = await fakeGoogle.handle(request)
+    if (fakeResponse) return fakeResponse
     if (request.method === 'GET' || request.method === 'HEAD') {
       const filePath = resolveStaticFile(url.pathname)
       if (filePath) return staticResponse(filePath, request.method)
@@ -132,7 +171,8 @@ const server = Bun.serve({
   },
 })
 
-console.log(`AzBudget built preview on http://127.0.0.1:${server.port}`)
+console.log(`AzBudget built preview on ${previewBaseUrl}`)
+console.log('Local fake Google accounts: ' + FAKE_GOOGLE_ACCOUNTS.map((account) => account.email).join(', '))
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

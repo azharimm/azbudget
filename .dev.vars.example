@@ -1,9 +1,29 @@
 # Salin menjadi .dev.vars untuk pengembangan lokal (`bun run dev` / `bun run preview`).
 # Jangan pernah commit nilai asli. Di produksi, isi lewat Wrangler secrets.
 
-# Phase 0 belum membutuhkan rahasia apa pun. Variabel di bawah disiapkan untuk phase berikutnya.
-# Google OAuth Web client (Phase 2; authorized redirect URI lokal: http://localhost:3000/api/auth/callback).
+# Google OAuth Web client (Phase 2).
+# Authorized JavaScript origin:
+#   http://localhost:3000
+#   https://azbudget.azhari-marzan.workers.dev
+#   https://azbudget.azharimm.com
+# Authorized redirect URI (harus persis):
+#   http://localhost:3000/auth/google/callback
+#   https://azbudget.azhari-marzan.workers.dev/auth/google/callback
+#   https://azbudget.azharimm.com/auth/google/callback
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-# Opsional: secret HMAC khusus cookie OAuth.
-AUTH_COOKIE_SECRET=
+
+# Opsional (hanya untuk provider OIDC palsu lokal/test). Biarkan kosong agar
+# memakai endpoint Google asli.
+GOOGLE_AUTH_ENDPOINT=
+GOOGLE_TOKEN_ENDPOINT=
+GOOGLE_JWKS_ENDPOINT=
+
+# Opsional: batas laju per 10 menit (default 40 / 60 / 30).
+AUTH_RATE_LIMIT_MAX=
+INVITE_PREVIEW_RATE_LIMIT_MAX=
+INVITE_ACCEPT_RATE_LIMIT_MAX=
+
+# Opsional: lokasi database SQLite lokal untuk `bun run dev` / `bun run preview`.
+# AZBUDGET_DEV_DB=.wrangler/azbudget-dev.sqlite
+# AZBUDGET_PREVIEW_DB=.wrangler/azbudget-preview.sqlite

@@ -79,7 +79,9 @@ describe('migration 0001_init constraints and triggers', () => {
     ]) {
       expect(names).toContain(table)
     }
-    expect(names).toHaveLength(26)
+    // Phase 2 adds the D1-backed `rate_limits` table via migration 0002.
+    expect(names).toContain('rate_limits')
+    expect(names.filter((name) => name !== 'rate_limits')).toHaveLength(26)
 
     const indexes = await ctx.db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")

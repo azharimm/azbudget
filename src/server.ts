@@ -19,7 +19,11 @@ const fallbackExecutionContext = {
 export default {
   async fetch(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url)
-    if (pathname === '/api' || pathname.startsWith('/api/')) {
+    if (
+      pathname === '/api' ||
+      pathname.startsWith('/api/') ||
+      pathname === '/auth/google/callback'
+    ) {
       // TanStack Start's Bun dev runner calls fetch() without Cloudflare bindings.
       const runtimeEnv = await resolveDevEnv(env)
       if (!runtimeEnv) throw new Error('Runtime bindings are unavailable.')

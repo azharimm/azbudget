@@ -14,7 +14,7 @@ export const LIMITS = {
   /** Maximum operations accepted in one sync/push batch. */
   syncPushMaxOperations: 50,
   sessionTtlDays: 30,
-  invitationTtlHours: 72,
+  invitationTtlHours: 48,
   /** Reports older than this many days since input are labelled "Perlu diperbarui". */
   staleReportDays: 7,
   /** Maximum active members in one household (MVP). */

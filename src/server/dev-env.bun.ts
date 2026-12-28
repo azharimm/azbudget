@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { applyMigrations, createBunSqliteD1, type BunSqliteDatabase } from '../../scripts/bun-d1'
+import { BunMemoryKv } from '../../scripts/bun-kv'
 import type { AppEnv } from './env'
 
 let cached: { db: BunSqliteDatabase; env: AppEnv } | null = null
@@ -45,12 +46,21 @@ function buildDevEnv(): { db: BunSqliteDatabase; env: AppEnv } {
   const db = createBunSqliteD1(dbPath)
   applyMigrations(db, path.join(root, 'migrations'))
 
-  // KV, R2 and Queue bindings are only used by later phases and are supplied
-  // by Cloudflare in the real Worker; Phase 0's local API only needs D1 + vars.
+  // Local Bun dev supplies an in-memory KV for short-lived OAuth state. R2 and
+  // Queue bindings are only used by later phases and come from Cloudflare.
   const env = {
     DB: db as unknown as D1Database,
+    OAUTH_KV: new BunMemoryKv() as unknown as KVNamespace,
     APP_NAME: pick('APP_NAME') ?? 'AzBudget',
     APP_ENV: pick('APP_ENV') ?? 'development',
+    GOOGLE_CLIENT_ID: pick('GOOGLE_CLIENT_ID'),
+    GOOGLE_CLIENT_SECRET: pick('GOOGLE_CLIENT_SECRET'),
+    GOOGLE_AUTH_ENDPOINT: pick('GOOGLE_AUTH_ENDPOINT'),
+    GOOGLE_TOKEN_ENDPOINT: pick('GOOGLE_TOKEN_ENDPOINT'),
+    GOOGLE_JWKS_ENDPOINT: pick('GOOGLE_JWKS_ENDPOINT'),
+    AUTH_RATE_LIMIT_MAX: pick('AUTH_RATE_LIMIT_MAX'),
+    INVITE_PREVIEW_RATE_LIMIT_MAX: pick('INVITE_PREVIEW_RATE_LIMIT_MAX'),
+    INVITE_ACCEPT_RATE_LIMIT_MAX: pick('INVITE_ACCEPT_RATE_LIMIT_MAX'),
   } as unknown as AppEnv
   return { db, env }
 }

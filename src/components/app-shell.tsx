@@ -3,20 +3,30 @@ import type { CSSProperties } from 'react'
 import { Icon } from '@/components/icon'
 import { Toggles } from '@/components/language-toggle'
 import { useLocale } from '@/components/providers/locale-provider'
+import { useSession } from '@/components/providers/session-provider'
 import { activeNavKey, BOTTOM_ITEMS, SIDEBAR_ITEMS } from '@/lib/navigation'
+import { initialsOf } from '@/lib/people'
 
 /**
  * Workspace chrome ported 1:1 from Leon's mockup sidebar partial:
  * - desktop `.side` rail (248px grid column) with brand, primary CTA, six links,
- *   sample account card and theme/language toggles
+ *   real account card and theme/language toggles
  * - mobile `.m-top` sticky bar and fixed `.m-bottom` 5-slot tab bar with the
  *   centre `+ Catat` FAB
  * Rendered as siblings before `<main>` so the `.shell` grid matches the mockup.
  */
 export function AppChrome() {
   const { t } = useLocale()
+  const { me } = useSession()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const activeKey = activeNavKey(pathname)
+
+  const user = me?.user
+  const membership = me?.membership
+  const memberCount = me?.members.length ?? 1
+  const displayName = user?.name ?? t('Member', 'Anggota')
+  const householdName = membership?.household.name ?? t('Family space', 'Ruang keluarga')
+  const timezone = membership?.household.timezone ?? 'Asia/Jakarta'
 
   return (
     <>
@@ -57,7 +67,7 @@ export function AppChrome() {
         <div className="side-acct">
           <div className="side-user">
             <span className="avatar" aria-hidden="true">
-              RK
+              {initialsOf(displayName)}
             </span>
             <div style={{ minWidth: 0 }}>
               <b
@@ -68,8 +78,9 @@ export function AppChrome() {
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                 }}
+                title={householdName}
               >
-                {t('Raka & Sinta (Sample)', 'Raka & Sinta (Contoh)')}
+                {householdName}
               </b>
               <small
                 className="muted mono"
@@ -80,15 +91,16 @@ export function AppChrome() {
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                 }}
+                title={user?.email}
               >
-                raka@example.com
+                {user?.email ?? ''}
               </small>
             </div>
           </div>
           <div className="side-sim">
             {t(
-              '2-member family space · Asia/Jakarta · Simulated session',
-              'Ruang 2 anggota · Asia/Jakarta · Sesi simulasi',
+              `${memberCount}-member family space · ${timezone}`,
+              `Ruang ${memberCount} anggota · ${timezone}`,
             )}
           </div>
         </div>
