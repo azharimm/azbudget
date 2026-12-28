@@ -1,3 +1,16 @@
 /* Small React-shell additions. Design values stay in tokens.css and the mockup CSS files. */
 button.sync-chip{cursor:pointer}
 .main:focus{outline:none}
+.stack,.stack-sm,.rows,.bcard,.bcard-top,.bcard-title,.bcard-badges,.bcard-nums,.bcard-foot,.compare-box,.preview-box,.kpi,.card{min-width:0;max-width:100%}
+.stack>*,.stack-sm>*,.rows>*,.cols>*,.cols-2>*,.cols-4>*{min-width:0}
+@media(max-width:640px){
+  .banner .acts{flex-wrap:wrap;max-width:100%}
+}
+@media(max-width:480px){
+  .badge{white-space:normal;max-width:100%}
+}
+@media(max-width:400px){
+  .m-tab{font-size:10px;min-width:0}
+  .sync-chip{max-width:100%;white-space:normal;text-align:left}
+  .banner .acts{margin-left:0}
+}

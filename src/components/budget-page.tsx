@@ -1042,6 +1042,7 @@ export function BudgetPage() {
                         className="input"
                         name="note"
                         rows={2}
+                        aria-label="Catatan review bulan ini (opsional)"
                         style={{ padding: '10px 12px', minHeight: 64 }}
                         defaultValue={workspace.review.note ?? ''}
                         placeholder="Catatan review bulan ini (opsional)"

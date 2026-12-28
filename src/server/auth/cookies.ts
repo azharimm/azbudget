@@ -53,5 +53,6 @@ export function clearCookie(name: string, secure: boolean): string {
 export function isSecureRequest(request: Request): boolean {
   const url = new URL(request.url)
   if (url.protocol === 'https:') return true
-  return request.headers.get('x-forwarded-proto') === 'https'
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+  return forwardedProto === 'https'
 }

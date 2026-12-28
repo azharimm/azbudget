@@ -152,6 +152,8 @@ function staticResponse(filePath: string, method: string): Response {
   const headers: Record<string, string> = {
     'Content-Type': MIME_TYPES[extension] ?? 'application/octet-stream',
     'Cache-Control': 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
   }
   if (method === 'HEAD') {
     headers['Content-Length'] = String(statSync(filePath).size)

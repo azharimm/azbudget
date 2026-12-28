@@ -391,7 +391,7 @@ export function AccountsPage() {
                     className="row"
                     data-testid="account-row"
                     data-account-id={account.id}
-                    style={account.status === 'archived' ? { opacity: 0.72 } : undefined}
+                    style={account.status === 'archived' ? { background: 'var(--card-2)' } : undefined}
                   >
                     <div
                       className="thumb"

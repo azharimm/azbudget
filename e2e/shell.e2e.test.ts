@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import AxeBuilder from '@axe-core/playwright'
 import {
   chromium,
   type Browser,
@@ -295,7 +296,7 @@ describe('Worker API and public SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(6)
+    expect(body.phase).toBe(7)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)
@@ -3897,6 +3898,132 @@ describe('Phase 6 PWA, offline queue, conflict resolution, backup export/import 
         () => document.documentElement.scrollWidth > window.innerWidth,
       )
       expect(overflowCatat).toBe(false)
+    })
+  })
+})
+
+describe('Phase 7 hardening, AC-30 accessibility, 360px mobile & security headers', () => {
+  test('HTML pages enforce strict self-only CSP, production Indonesian lock, AC-30 axe-core across routes, 360px layout, reduced-motion, and <300ms input latency', async () => {
+    // 1. HTML document security headers (CSP without third-party scripts, DENY framing, nosniff, Referrer-Policy).
+    const htmlRes = await fetch(`${BASE}/`)
+    expect(htmlRes.status).toBe(200)
+    const docCsp = htmlRes.headers.get('content-security-policy') ?? ''
+    expect(docCsp).toContain("default-src 'self'")
+    expect(docCsp).toContain("connect-src 'self'")
+    expect(docCsp).toContain("object-src 'none'")
+    expect(docCsp).toContain("frame-ancestors 'none'")
+    expect(htmlRes.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(htmlRes.headers.get('x-frame-options')).toBe('DENY')
+    expect(htmlRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+    expect(htmlRes.headers.get('permissions-policy')).toContain('camera=()')
+
+    // 2. Public landing accessibility (360px & reduced motion).
+    await withPage({ width: 360, height: 800 }, async (page) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe('id')
+      expect(await page.locator('.langsw').count()).toBe(0)
+      const overflowLanding = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      )
+      expect(overflowLanding).toBe(false)
+
+      const landingAxe = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+      expect(landingAxe.violations).toEqual([])
+    })
+
+    // 3. Signed-in 360px mobile audit: AC-30 axe-core across all 7 workspace routes, modal focus trap, reduced motion & input latency.
+    await withPage({ width: 360, height: 800, storageState: ownerStorage }, async (page) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+
+      const workspaceRoutes = [
+        { pathName: '/', readySelector: '[data-testid="summary-page"]' },
+        { pathName: '/budget', readySelector: '[data-testid="budget-page"]' },
+        { pathName: '/catat', readySelector: '[data-testid="catat-page"]' },
+        { pathName: '/riwayat', readySelector: '[data-testid="history-panel"]' },
+        { pathName: '/tujuan', readySelector: '[data-testid="goals-page"]' },
+        { pathName: '/rekening', readySelector: '[data-testid="accounts-page"]' },
+        { pathName: '/pengaturan', readySelector: '[data-testid="settings-page"]' },
+      ] as const
+
+      for (const route of workspaceRoutes) {
+        await page.goto(`${BASE}${route.pathName}`, { waitUntil: 'networkidle' })
+        await page.locator(route.readySelector).waitFor({ timeout: 20_000 })
+        expect(await page.evaluate(() => document.documentElement.lang)).toBe('id')
+        expect(await page.locator('.langsw').count()).toBe(0)
+
+        const overflowInfo = await page.evaluate(() => {
+          const vw = window.innerWidth
+          const sw = document.documentElement.scrollWidth
+          const offenders: Array<{ tag: string; cls: string; right: number }> = []
+          if (sw > vw) {
+            for (const el of document.querySelectorAll<HTMLElement>('*')) {
+              const r = el.getBoundingClientRect()
+              if (r.right > vw + 1 && r.width > 0) {
+                offenders.push({ tag: el.tagName, cls: el.className.toString().slice(0, 60), right: Math.round(r.right) })
+              }
+            }
+          }
+          return { vw, sw, offenders: offenders.slice(0, 8) }
+        })
+        expect({ path: route.pathName, overflow: overflowInfo.sw > overflowInfo.vw, details: overflowInfo }).toEqual({
+          path: route.pathName,
+          overflow: false,
+          details: { vw: overflowInfo.vw, sw: overflowInfo.vw, offenders: [] },
+        })
+
+        const results = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+          .analyze()
+        expect({ path: route.pathName, violations: results.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.slice(0, 3).map((n) => n.target) })) }).toEqual({
+          path: route.pathName,
+          violations: [],
+        })
+      }
+
+      // Check reduced-motion CSS keeps transitions/animations near 0s.
+      const transitionSec = await page.evaluate(() => {
+        const body = getComputedStyle(document.body)
+        return Number.parseFloat(body.transitionDuration || '0')
+      })
+      expect(transitionSec).toBeLessThanOrEqual(0.01)
+
+      // Check keyboard modal Escape + focus restoration & local input latency < 300ms on /catat at 360px.
+      await page.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+
+      const inputLatencyMs = await page.evaluate(() => {
+        const input = document.querySelector<HTMLInputElement>('[data-testid="tx-amount"]')
+        if (!input) return 9999
+        const start = performance.now()
+        input.focus()
+        input.value = '125000'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        return performance.now() - start
+      })
+      expect(inputLatencyMs).toBeLessThan(300)
+
+      await page.goto(`${BASE}/pengaturan`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="settings-page"]').waitFor({ timeout: 20_000 })
+      const deleteTrigger = page.locator('[data-testid="delete-space-open"]')
+      await deleteTrigger.focus()
+      await deleteTrigger.click()
+      await page.locator('[data-testid="delete-space-modal"]').waitFor()
+      const dialogAxe = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+      expect(dialogAxe.violations).toEqual([])
+      await page.keyboard.press('Escape')
+      await waitUntil(
+        async () => (await page.locator('[data-testid="delete-space-modal"]').count()) === 0,
+        'delete modal closed via Escape',
+      )
+      const focusedBackOnTrigger = await page.evaluate(
+        () => document.activeElement?.getAttribute('data-testid') === 'delete-space-open',
+      )
+      expect(focusedBackOnTrigger).toBe(true)
     })
   })
 })

@@ -3,6 +3,7 @@ import { resolveDevEnv } from '#azbudget-dev-env'
 import { app } from '@/server/app'
 import type { AppEnv } from '@/server/env'
 import { handleQueue, handleScheduled } from '@/server/lifecycle'
+import { applySecurityHeaders } from '@/server/security'
 
 const fallbackExecutionContext = {
   waitUntil() {},
@@ -29,7 +30,10 @@ export default {
       if (!runtimeEnv) throw new Error('Runtime bindings are unavailable.')
       return app.fetch(request, runtimeEnv, ctx ?? fallbackExecutionContext)
     }
-    return serverEntry.fetch(request)
+    const response = await serverEntry.fetch(request)
+    const contentType = response.headers.get('content-type') ?? ''
+    const kind = contentType.includes('text/html') ? 'document' : 'asset'
+    return applySecurityHeaders(response, request, { kind })
   },
   queue: handleQueue,
   scheduled: handleScheduled,

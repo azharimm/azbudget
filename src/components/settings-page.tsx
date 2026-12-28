@@ -1044,6 +1044,7 @@ export function SettingsPage() {
               ref={importFileInputRef}
               type="file"
               accept=".json,application/json"
+              aria-label="Pilih file cadangan JSON"
               data-testid="import-file-input"
               onChange={(event) => void handleImportFileSelected(event)}
               disabled={!isOnline || importBusy !== null}

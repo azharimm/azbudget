@@ -2,6 +2,7 @@ import { queueJobSchema } from '../shared/phase6'
 import type { AppEnv } from './env'
 import { backupHouseholdToR2 } from './jobs/backup'
 import { runCleanupJob } from './jobs/cleanup'
+import { redactLogText } from './security'
 
 /**
  * Cloudflare Queue consumer (DEV_PLAN §6B #8).
@@ -74,7 +75,7 @@ export async function handleQueue(
         JSON.stringify({
           event: 'queue.job_failed',
           kind: job.kind,
-          message: error instanceof Error ? error.message : 'unknown',
+          message: redactLogText(error instanceof Error ? error.message : 'unknown'),
         }),
       )
       message.retry()

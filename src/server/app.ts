@@ -1,7 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
-import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { AppEnv } from './env'
+import { applySecurityHeaders, redactLogText } from './security'
 import { AppError, isAppError } from '@/shared/errors'
 import { LIMITS } from '@/shared/constants'
 import { dateInTimeZone } from '@/shared/calendar'
@@ -112,6 +112,7 @@ import {
 
 interface ApiVariables {
   auth: AuthenticatedIdentity
+  requestId: string
 }
 
 type AppContext = { Bindings: AppEnv; Variables: ApiVariables }
@@ -145,7 +146,7 @@ function requestOrigin(request: Request): string {
  */
 function assertSameOrigin(request: Request): void {
   const site = request.headers.get('sec-fetch-site')
-  if (site === 'cross-site') {
+  if (site === 'cross-site' || site === 'same-site') {
     throw new AppError('FORBIDDEN', 'Cross-site request was rejected.')
   }
   const origin = request.headers.get('origin')
@@ -206,11 +207,16 @@ function languageErrorRedirect(reason: string, detail?: string): string {
 
 export const app = new Hono<AppContext>()
 
-app.use('*', secureHeaders())
 app.use('*', async (c, next) => {
+  const requestId = c.req.header('x-request-id')?.trim() || crypto.randomUUID()
+  c.set('requestId', requestId)
   if (UNSAFE_METHODS.has(c.req.method)) assertSameOrigin(c.req.raw)
   await next()
   c.header('Cache-Control', 'no-store')
+  c.res = applySecurityHeaders(c.res, c.req.raw, {
+    kind: 'api',
+    requestId,
+  })
 })
 
 const requireAuth: MiddlewareHandler<AppContext> = async (c, next) => {
@@ -244,7 +250,7 @@ app.get('/api/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 6,
+    phase: 7,
     time: new Date().toISOString(),
   }),
 )
@@ -399,7 +405,8 @@ app.get('/auth/google/callback', async (c) => {
     console.error(
       JSON.stringify({
         event: 'auth.callback.error',
-        message: error instanceof Error ? error.message : 'unknown',
+        requestId: c.get('requestId'),
+        message: redactLogText(error instanceof Error ? error.message : 'unknown'),
       }),
     )
     return c.redirect(languageErrorRedirect('failed'), 302)
@@ -1073,6 +1080,12 @@ app.get('/api/summary', requireAuth, async (c) => {
 
 app.post('/api/households', requireAuth, async (c) => {
   const auth = c.get('auth')
+  await enforceRateLimit(c.env.DB, {
+    scope: 'household:create',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 20,
+    windowSeconds: 600,
+  })
   const body = await readJsonBody(c.req.raw)
   const household = await createEmptyHousehold(c.env.DB, {
     userId: auth.user.id,
@@ -1085,6 +1098,12 @@ app.post('/api/households', requireAuth, async (c) => {
 app.delete('/api/household', requireAuth, async (c) => {
   const auth = c.get('auth')
   const membership = requireMembership(auth)
+  await enforceRateLimit(c.env.DB, {
+    scope: 'household:delete',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 10,
+    windowSeconds: 600,
+  })
   const body = await readJsonBody(c.req.raw)
   const result = await deleteHouseholdSpace(c.env.DB, {
     householdId: membership.household.id,
@@ -1122,6 +1141,12 @@ app.get('/api/sync/pull', requireAuth, async (c) => {
 app.post('/api/sync/push', requireAuth, async (c) => {
   const auth = c.get('auth')
   const membership = requireMembership(auth)
+  await enforceRateLimit(c.env.DB, {
+    scope: 'sync:push',
+    identifier: `${clientIdentifier(c.req.raw)}:${auth.user.id}`,
+    max: 120,
+    windowSeconds: 600,
+  })
   const body = await readJsonBody(c.req.raw)
   const result = await pushSyncOperations(c.env.DB, {
     householdId: membership.household.id,
@@ -1254,26 +1279,34 @@ app.post('/api/import/commit', requireAuth, async (c) => {
 // Errors
 // ---------------------------------------------------------------------------
 
-app.notFound((c) =>
-  c.json(
-    { error: { code: 'NOT_FOUND', message: 'API route not found.', details: {} } },
-    404,
-    { 'Cache-Control': 'no-store' },
-  ),
-)
+app.notFound((c) => {
+  const requestId = c.get('requestId') ?? crypto.randomUUID()
+  return applySecurityHeaders(
+    c.json(
+      { error: { code: 'NOT_FOUND', message: 'API route not found.', details: {} } },
+      404,
+      { 'Cache-Control': 'no-store' },
+    ),
+    c.req.raw,
+    { kind: 'api', requestId },
+  )
+})
 
 app.onError((error, c) => {
+  const requestId = c.get('requestId') ?? crypto.randomUUID()
   const appError = isAppError(error)
     ? error
     : new AppError('INTERNAL_ERROR', 'Unexpected server error.', {
         cause: error instanceof Error ? error.name : 'unknown',
+        requestId,
       })
   if (!isAppError(error)) {
     console.error(
       JSON.stringify({
         event: 'api.error',
+        requestId,
         path: new URL(c.req.url).pathname,
-        message: error instanceof Error ? error.message : 'unknown',
+        message: redactLogText(error instanceof Error ? error.message : 'unknown'),
       }),
     )
   }
@@ -1282,10 +1315,14 @@ app.onError((error, c) => {
     const retryAfter = Number(appError.details.retryAfterSeconds ?? 600)
     headers['Retry-After'] = String(Math.max(1, Math.ceil(retryAfter)))
   }
-  return c.json(
-    appError.toEnvelope(),
-    appError.status as ContentfulStatusCode,
-    { ...headers, 'Cache-Control': 'no-store' },
+  return applySecurityHeaders(
+    c.json(
+      appError.toEnvelope(),
+      appError.status as ContentfulStatusCode,
+      { ...headers, 'Cache-Control': 'no-store' },
+    ),
+    c.req.raw,
+    { kind: 'api', requestId },
   )
 })
 

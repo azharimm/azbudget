@@ -361,7 +361,7 @@ export function GoalsPage() {
                 className={`bcard${goal.hasBackingWarning ? ' is-over' : ''}`}
                 data-testid={completed ? 'goal-card-completed' : 'goal-card'}
                 data-goal-id={goal.id}
-                style={completed ? { opacity: 0.82 } : undefined}
+                style={completed ? { background: 'var(--card-2)' } : undefined}
               >
                 <div className="bcard-top">
                   <div className="bcard-title">

@@ -21,12 +21,15 @@ describe('Hono API mounted at /api', () => {
     expect(response.headers.get('content-type')).toContain('application/json')
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+    expect(response.headers.get('x-frame-options')).toBe('DENY')
+    expect(response.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+    expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
+    expect(response.headers.get('x-request-id')).toBeTruthy()
 
     const body = (await response.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(6)
+    expect(body.phase).toBe(7)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
     expect(Object.keys(body).sort()).toEqual(['ok', 'phase', 'service', 'time'])
   })
