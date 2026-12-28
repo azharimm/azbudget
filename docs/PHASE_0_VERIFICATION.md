@@ -10,7 +10,7 @@ Phase 0 hanya mencakup fondasi repo, basis desain Leon, dan shell. Tidak ada log
 | --- | --- | --- |
 | `bun run dev` menampilkan shell yang cocok dengan `ringkasan.html` di 1440 px dan 390 px, terang dan gelap | Lulus | Screenshot `bun run capture` dibandingkan dengan `shots/ringkasan-default-*` mockup; lihat bagian Perbandingan visual |
 | Pemeriksaan kontras token lulus | Lulus | `tests/unit/contrast.test.ts`: 10 pasangan WCAG AA × 2 tema, port dari `build.py --strict`; semua warna `tokens.css` juga dicek sama dengan `brand.json` |
-| CI hijau | Siap | `.github/workflows/ci.yml` menjalankan lint, typecheck, unit test, build, `wrangler deploy --dry-run`, dan smoke Playwright; semua langkah lulus lokal dengan perintah yang sama |
+| CI hijau | Lulus | GitHub Actions pada PR #1 (run `52258234938`): job "Lint, typecheck, unit tests" dan "Build, Worker dry-run, Playwright smoke" sama-sama sukses |
 | Build Worker berhasil | Lulus | `bun run build` dan `bun run deploy:check` (`wrangler deploy --dry-run`) sukses |
 | Belum ada logika bisnis atau data pengguna | Lulus | Halaman `/` hanya contoh statis berisi data ilustratif; lima rute lain placeholder |
 
@@ -22,7 +22,7 @@ Phase 0 hanya mencakup fondasi repo, basis desain Leon, dan shell. Tidak ada log
 | `bun run typecheck` (`tsr generate && tsc --noEmit`) | 0 error |
 | `bun test tests` | 21 lulus, 0 gagal, 200 assertion (6 file) |
 | `bun run build` | Sukses; aset klien + Worker di `dist/` |
-| `bun run test:e2e` | Build + 10 test Playwright lulus, 0 gagal, 166 assertion |
+| `bun run test:e2e` | Build + 10 test Playwright lulus, 0 gagal, 169 assertion |
 | `bun run deploy:check` | `wrangler deploy --dry-run` sukses: 101 file aset, total upload 1067.28 KiB (gzip 243.22 KiB), binding `DB`, `OAUTH_KV`, `BACKUPS`, `JOBS_QUEUE`, `APP_NAME`, `APP_ENV` terbaca |
 | `bun run capture -- --base http://localhost:3000` | 4 screenshot dev tanpa error console |
 | `bun run capture -- --base http://127.0.0.1:4173` | 4 screenshot preview hasil build tanpa error console, 0 `.langsw` |
