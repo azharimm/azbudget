@@ -1947,6 +1947,10 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
         (entry) => itemNamed(entry, 'Belanja Dapur').realization === 350_000,
         'pocket realization 350000',
       )
+      await waitUntil(
+        async () => (await page.locator('[data-testid="pocket-remaining"]').inputValue()) === '900000',
+        'pocket form reset to saved remaining 900000',
+      )
       let dapur = itemNamed(workspace, 'Belanja Dapur')
       expect(dapur.currentBudget).toBe(1_500_000)
       expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(900_000)
@@ -1965,6 +1969,10 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
         page,
         (entry) => itemNamed(entry, 'Belanja Dapur').realization === 450_000,
         'pocket realization 450000',
+      )
+      await waitUntil(
+        async () => (await page.locator('[data-testid="pocket-remaining"]').inputValue()) === '800000',
+        'pocket form reset to saved remaining 800000',
       )
       dapur = itemNamed(workspace, 'Belanja Dapur')
       expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(800_000)
