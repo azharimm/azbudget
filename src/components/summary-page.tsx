@@ -1,78 +1,42 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
+import {
+  ACCOUNT_TYPE_ICON,
+  ACCOUNT_TYPE_LABEL,
+  ITEM_KIND_ICON,
+  ITEM_KIND_LABEL,
+} from '@/components/phase3-labels'
 import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
+import { formatMonthLabel } from '@/lib/format-date'
 import { initialsOf, memberRoleLabel } from '@/lib/people'
-import { monthInTimeZone } from '@/shared/calendar'
-import { formatRupiah } from '@/shared/format'
-import type { HouseholdOverview, OverviewBudgetItem } from '@/shared/auth'
+import { formatRupiah, formatRupiahSigned } from '@/shared/format'
+import type { BudgetWorkspace } from '@/shared/phase3'
 
-const ACCOUNT_TYPE_LABEL: Record<string, string> = {
-  bank: 'Bank',
-  ewallet: 'Dompet digital',
-  cash: 'Tunai',
-  pocket: 'Kantong khusus',
-}
-
-const ACCOUNT_TYPE_ICON: Record<string, string> = {
-  bank: 'landmark',
-  ewallet: 'smartphone',
-  cash: 'wallet',
-  pocket: 'wallet',
-}
-
-const ITEM_KIND_LABEL: Record<string, string> = {
-  expense: 'Kebutuhan',
-  allowance: 'Uang pegangan',
-  goal_deposit: 'Setoran tujuan',
-}
-
-const ITEM_KIND_ICON: Record<string, string> = {
-  expense: 'receipt',
-  allowance: 'wallet',
-  goal_deposit: 'target',
-}
-
-function modeLabel(item: OverviewBudgetItem): string {
+function summaryModeLabel(item: BudgetWorkspace['items'][number]): string {
   if (item.kind === 'goal_deposit') return 'Setoran tujuan'
   if (item.mode === 'detail') return 'Detail'
   if (item.mode === 'summary_pocket') return 'Ringkas: Sisa dana'
   return 'Ringkas: Total'
 }
 
-function formatMonthLabel(month: string | undefined, timezone: string): string {
-  const key = month ?? monthInTimeZone(Date.now(), timezone)
-  const [yearText, monthText] = key.split('-')
-  const year = Number(yearText)
-  const monthNumber = Number(monthText)
-  if (!Number.isInteger(year) || !Number.isInteger(monthNumber)) return key
-  return new Date(Date.UTC(year, monthNumber - 1, 1)).toLocaleDateString('id-ID', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
-
 export function SummaryPage() {
   const { t } = useLocale()
   const { me, refresh } = useSession()
-  const [overview, setOverview] = useState<HouseholdOverview | null>(null)
+  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchOverview = useCallback(
-    () => apiFetch<HouseholdOverview>('/api/household/overview'),
-    [],
-  )
+  const fetchWorkspace = useCallback(() => apiFetch<BudgetWorkspace>('/api/budget'), [])
 
   useEffect(() => {
     let active = true
-    fetchOverview()
+    fetchWorkspace()
       .then((data) => {
         if (!active) return
-        setOverview(data)
+        setWorkspace(data)
         setLoading(false)
       })
       .catch((err: unknown) => {
@@ -87,14 +51,14 @@ export function SummaryPage() {
     return () => {
       active = false
     }
-  }, [fetchOverview, refresh])
+  }, [fetchWorkspace, refresh])
 
   async function retryLoad() {
     setLoading(true)
     setError(null)
     try {
-      const data = await fetchOverview()
-      setOverview(data)
+      const data = await fetchWorkspace()
+      setWorkspace(data)
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'FORBIDDEN' && err.details.reason === 'NO_HOUSEHOLD') {
         await refresh()
@@ -106,11 +70,11 @@ export function SummaryPage() {
     }
   }
 
-  const household = overview?.household ?? me?.membership?.household
+  const household = workspace?.household ?? me?.membership?.household
   const timezone = household?.timezone ?? 'Asia/Jakarta'
-  const monthLabel = formatMonthLabel(overview?.budget?.month, timezone)
+  const monthLabel = workspace ? formatMonthLabel(workspace.month) : ''
 
-  if (loading && !overview) {
+  if (loading && !workspace) {
     return (
       <div data-testid="summary-loading">
         <div className="topbar">
@@ -136,7 +100,7 @@ export function SummaryPage() {
     )
   }
 
-  if (!overview) {
+  if (!workspace) {
     return (
       <div data-testid="summary-error">
         <div className="topbar">
@@ -168,19 +132,21 @@ export function SummaryPage() {
     )
   }
 
-  const memberNameById = new Map(overview.members.map((member) => [member.userId, member.name]))
-  const accountNameById = new Map(overview.accounts.map((account) => [account.id, account.name]))
-  const goalNameById = new Map(overview.goals.map((goal) => [goal.id, goal.name]))
-  const activeAccounts = overview.accounts.filter((account) => account.status === 'active')
+  const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
   const totalBalance = activeAccounts.reduce((sum, account) => sum + account.cachedBalance, 0)
-  const budgetItems = overview.budget?.items ?? []
-  const plannedTotal = budgetItems.reduce((sum, item) => sum + item.plannedAmount, 0)
-  const activeGoals = overview.goals.filter((goal) => goal.status === 'active')
+  const items = workspace.items
+  const activeGoals = workspace.goals.filter((goal) => goal.status === 'active')
   const allocatedTotal = activeGoals.reduce((sum, goal) => sum + goal.allocatedAmount, 0)
+  const consumptionItems = items.filter((item) => item.kind !== 'goal_deposit')
+  const currentBudgetTotal = consumptionItems.reduce((sum, item) => sum + item.currentBudget, 0)
+  const plannedTotal = workspace.totals.totalPlan
+  const period = workspace.period
+  const incomplete = Boolean(period) && !workspace.totals.complete
+  const members = workspace.members
 
   function ownerLabel(ownerUserId: string | null): string {
     if (!ownerUserId) return 'Bersama'
-    const name = memberNameById.get(ownerUserId) ?? 'Anggota'
+    const name = members.find((member) => member.userId === ownerUserId)?.name ?? 'Anggota'
     return ownerUserId === me?.user.id ? `${name} (Anda)` : name
   }
 
@@ -195,7 +161,7 @@ export function SummaryPage() {
             </span>
           </h1>
           <p className="topbar-sub">
-            {overview.household.name} · {t('Timezone', 'Zona waktu')}: {overview.household.timezone}
+            {workspace.household.name} · {t('Timezone', 'Zona waktu')}: {workspace.household.timezone}
           </p>
         </div>
         <div className="topbar-acts">
@@ -216,12 +182,49 @@ export function SummaryPage() {
           <b>{t('Real data from your family space', 'Data nyata dari ruang keluarga kamu')}</b>
           <p className="muted" style={{ fontSize: 13 }}>
             {t(
-              'These balances and plans come from onboarding and are stored in your household database. Transaction recording, summary reports, and monthly review arrive in the next phases.',
-              'Saldo dan rencana ini berasal dari onboarding dan tersimpan di database ruang keluarga. Pencatatan transaksi, laporan ringkas, dan review bulanan hadir di phase berikutnya.',
+              'Balances, plans, realizations, and report status come from your household database. Use Budget to arrange categories, Record for transactions and summary reports, and History to trace every mutation.',
+              'Saldo, rencana, realisasi, dan status laporan berasal dari database ruang keluarga. Gunakan Budget untuk menyusun pos, Catat untuk transaksi dan laporan ringkas, serta Riwayat untuk menelusuri setiap mutasi.',
             )}
           </p>
         </div>
       </div>
+
+      {period && incomplete ? (
+        <div className="banner warn" data-testid="summary-completeness-banner" style={{ marginBottom: 'var(--s4)' }}>
+          <Icon name="clock" />
+          <div>
+            <b>
+              Ringkasan bulan ini belum lengkap: {workspace.totals.unreportedCount} pos belum dilaporkan ·{' '}
+              {workspace.totals.staleCount} laporan perlu diperbarui · {workspace.totals.needsReviewCount}{' '}
+              laporan perlu ditinjau
+            </b>
+            <p className="muted" style={{ fontSize: 13 }}>
+              Pos yang belum dilaporkan tidak dianggap nol. Angka realisasi di bawah hanya menghitung pos yang
+              sudah memiliki laporan atau transaksi detail.
+            </p>
+          </div>
+          <div className="acts">
+            <Link className="btn" to="/budget">
+              Periksa Budget
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {period?.status === 'closed' ? (
+        <div className="banner ok" data-testid="summary-closed-banner" style={{ marginBottom: 'var(--s4)' }}>
+          <Icon name="lock" />
+          <div>
+            <b>
+              {monthLabel} sudah ditutup (
+              {period.closeCompleteness === 'incomplete' ? 'data belum lengkap' : 'data lengkap'}).
+            </b>
+            <p className="muted" style={{ fontSize: 13 }}>
+              Catatan bulan ini terkunci. Saldo rekening berlanjut ke bulan berikutnya tanpa saldo awal ganda.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <section className="cols-4" style={{ marginBottom: 'var(--s5)' }}>
         <article className="kpi">
@@ -241,7 +244,7 @@ export function SummaryPage() {
           </span>
           <strong className="val">{formatRupiah(plannedTotal)}</strong>
           <span className="sub">
-            {budgetItems.length} {t('categories', 'pos')} · {monthLabel}
+            {items.length} {t('categories', 'pos')} · {monthLabel}
           </span>
         </article>
         <article className="kpi">
@@ -257,9 +260,7 @@ export function SummaryPage() {
           <span className="lbl">
             {t('Space members', 'Anggota ruang')} <Icon name="users" size="sm" />
           </span>
-          <strong className="val">
-            {overview.members.length} / 2
-          </strong>
+          <strong className="val">{workspace.members.length} / 2</strong>
           <span className="sub">{t('Shared family access', 'Akses keluarga bersama')}</span>
         </article>
       </section>
@@ -271,8 +272,14 @@ export function SummaryPage() {
               <div>
                 <h2>{t('Budget categories this month', 'Pos budget bulan ini')}</h2>
                 <small className="muted">
-                  {overview.budget
-                    ? `${monthLabel} · ${overview.budget.status === 'active' ? 'Aktif' : overview.budget.status}`
+                  {period
+                    ? `${monthLabel} · ${
+                        period.status === 'closed'
+                          ? 'Ditutup'
+                          : period.status === 'draft'
+                            ? 'Draf'
+                            : 'Aktif'
+                      }`
                     : 'Belum ada periode budget'}
                 </small>
               </div>
@@ -280,27 +287,30 @@ export function SummaryPage() {
                 {t('Open Budget', 'Buka Budget')}
               </Link>
             </div>
-            {budgetItems.length === 0 ? (
+            {items.length === 0 ? (
               <p className="muted" data-testid="summary-budget-empty">
                 {t(
-                  'No budget categories yet. Add them from the Budget screen in the next phase.',
-                  'Belum ada pos budget. Tambahkan lewat layar Budget pada phase berikutnya.',
+                  'No budget categories yet. Add them from the Budget screen.',
+                  'Belum ada pos budget. Tambahkan lewat layar Budget.',
                 )}
               </p>
             ) : (
               <div className="rows">
-                {budgetItems.map((item) => {
+                {items.map((item) => {
                   const extraParts: string[] = []
-                  if (item.kind === 'goal_deposit' && item.goalId) {
-                    const goalName = goalNameById.get(item.goalId)
-                    if (goalName) extraParts.push(`Tujuan: ${goalName}`)
+                  if (item.kind === 'goal_deposit' && item.goalName) {
+                    extraParts.push(`Tujuan: ${item.goalName}`)
                   } else if (item.kind !== 'goal_deposit') {
                     extraParts.push(`PJ: ${ownerLabel(item.ownerUserId)}`)
-                    if (item.mode === 'summary_pocket' && item.pocketAccountId) {
-                      const pocketName = accountNameById.get(item.pocketAccountId)
-                      if (pocketName) extraParts.push(`Kantong: ${pocketName}`)
+                    if (item.mode === 'summary_pocket' && item.pocketAccountName) {
+                      extraParts.push(`Kantong: ${item.pocketAccountName}`)
                     }
                   }
+                  const realizationText = item.unreported
+                    ? 'Belum dilaporkan'
+                    : item.realization !== null
+                      ? `Realisasi ${formatRupiah(item.realization)}`
+                      : null
                   return (
                     <div className="row" key={item.id} data-testid="summary-budget-item">
                       <div className="thumb">
@@ -311,11 +321,12 @@ export function SummaryPage() {
                         <small>
                           {ITEM_KIND_LABEL[item.kind] ?? item.kind}
                           {extraParts.length > 0 ? ` · ${extraParts.join(' · ')}` : ''}
+                          {realizationText ? ` · ${realizationText}` : ''}
                         </small>
                       </div>
                       <span className="num">{formatRupiah(item.plannedAmount)}</span>
                       <span className={item.kind === 'goal_deposit' ? 'badge' : 'badge accent'}>
-                        {modeLabel(item)}
+                        {summaryModeLabel(item)}
                       </span>
                     </div>
                   )
@@ -329,7 +340,7 @@ export function SummaryPage() {
               <div>
                 <h2>{t('Accounts & opening balances', 'Rekening & saldo awal')}</h2>
                 <small className="muted">
-                  {overview.accounts.length} {t('accounts recorded', 'rekening tercatat')}
+                  {workspace.accounts.length} {t('accounts recorded', 'rekening tercatat')}
                 </small>
               </div>
               <Link className="btn ghost" to="/rekening">
@@ -337,7 +348,7 @@ export function SummaryPage() {
               </Link>
             </div>
             <div className="rows">
-              {overview.accounts.map((account) => (
+              {workspace.accounts.map((account) => (
                 <div className="row" key={account.id} data-testid="summary-account-row">
                   <div className="thumb">
                     <Icon name={ACCOUNT_TYPE_ICON[account.type] ?? 'wallet'} />
@@ -362,6 +373,89 @@ export function SummaryPage() {
         </section>
 
         <section className="stack" style={{ alignContent: 'start' }}>
+          <div className="card pad stack" data-testid="summary-realization">
+            <div className="sec-head">
+              <div>
+                <h2>Realisasi &amp; review bulan ini</h2>
+                <small className="muted">
+                  {period
+                    ? `Rencana awal ${formatRupiah(workspace.totals.consumptionInitial)} · Budget berjalan ${formatRupiah(currentBudgetTotal)}`
+                    : 'Belum ada periode budget untuk bulan ini'}
+                </small>
+              </div>
+              <Link className="btn ghost" to="/budget">
+                <Icon name="check-square" />
+                Review
+              </Link>
+            </div>
+            {period ? (
+              <>
+                <div className="bcard-nums">
+                  <div>
+                    <small>Realisasi konsumsi dilaporkan</small>
+                    <strong>{formatRupiah(workspace.totals.reportedConsumptionRealization)}</strong>
+                  </div>
+                  <div>
+                    <small>Rencana setoran tujuan</small>
+                    <strong>{formatRupiah(workspace.totals.goalDepositPlan)}</strong>
+                  </div>
+                  <div>
+                    <small>Pemasukan tercatat</small>
+                    <strong>{formatRupiah(workspace.totals.recordedIncome)}</strong>
+                  </div>
+                  <div>
+                    <small>Sisa rencana belum dibagi</small>
+                    <strong
+                      className={workspace.totals.exceedsPlannedIncome ? 'neg' : 'pos'}
+                    >
+                      {formatRupiahSigned(workspace.totals.unallocatedIncome)}
+                    </strong>
+                  </div>
+                </div>
+                {workspace.totals.combinedLabel ? (
+                  <p className="muted" style={{ fontSize: 13 }}>
+                    {workspace.totals.combinedLabel}
+                  </p>
+                ) : null}
+                {workspace.warnings.length > 0 ? (
+                  <div className="stack-sm">
+                    {workspace.warnings.map((warning) => (
+                      <div
+                        key={warning.code}
+                        className={`banner ${warning.severity === 'danger' ? 'danger' : 'warn'}`}
+                        style={{ padding: '10px 12px' }}
+                      >
+                        <Icon name="triangle-alert" />
+                        <small>{warning.message}</small>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span className={workspace.totals.complete ? 'badge ok' : 'badge warn'}>
+                    {workspace.totals.complete
+                      ? 'Semua pos sudah dilaporkan'
+                      : `${workspace.totals.unreportedCount} belum dilaporkan`}
+                  </span>
+                  {workspace.totals.staleCount > 0 ? (
+                    <span className="badge warn">{workspace.totals.staleCount} perlu diperbarui</span>
+                  ) : null}
+                  {workspace.totals.needsReviewCount > 0 ? (
+                    <span className="badge warn">{workspace.totals.needsReviewCount} perlu ditinjau</span>
+                  ) : null}
+                  <span className="badge">
+                    {workspace.review.checklist.filter((entry) => entry.checked).length}/
+                    {workspace.review.checklist.length || 0} cek review
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="muted">
+                Siapkan periode {monthLabel} di halaman Budget untuk mulai mencatat rencana dan realisasi.
+              </p>
+            )}
+          </div>
+
           <div className="card pad stack">
             <div className="sec-head">
               <div>
@@ -374,16 +468,16 @@ export function SummaryPage() {
                 {t('Open Goals', 'Buka Tujuan')}
               </Link>
             </div>
-            {overview.goals.length === 0 ? (
+            {workspace.goals.length === 0 ? (
               <p className="muted" data-testid="summary-goals-empty">
                 {t(
-                  'No shared goals yet. You can add them from the Goals screen in the next phase.',
-                  'Belum ada tujuan bersama. Kamu bisa menambahkannya lewat layar Tujuan pada phase berikutnya.',
+                  'No shared goals yet. You can add them from the Goals screen.',
+                  'Belum ada tujuan bersama. Kamu bisa menambahkannya lewat layar Tujuan.',
                 )}
               </p>
             ) : (
               <div className="rows">
-                {overview.goals.map((goal) => {
+                {workspace.goals.map((goal) => {
                   const progress =
                     goal.targetAmount && goal.targetAmount > 0
                       ? `${Math.min(100, Math.round((goal.allocatedAmount / goal.targetAmount) * 100))}%`
@@ -416,7 +510,7 @@ export function SummaryPage() {
               <div>
                 <h2>{t('Space access', 'Akses ruang keluarga')}</h2>
                 <small className="muted">
-                  {overview.members.length} / 2 {t('active members', 'anggota aktif')}
+                  {workspace.members.length} / 2 {t('active members', 'anggota aktif')}
                 </small>
               </div>
               <Link className="btn ghost" to="/pengaturan">
@@ -424,7 +518,7 @@ export function SummaryPage() {
               </Link>
             </div>
             <div className="rows">
-              {overview.members.map((member) => (
+              {workspace.members.map((member) => (
                 <div className="row" key={member.userId} data-testid="summary-member-row">
                   <span className="avatar" aria-hidden="true">
                     {initialsOf(member.name)}

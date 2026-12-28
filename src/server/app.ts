@@ -1,9 +1,10 @@
-import { Hono, type MiddlewareHandler } from 'hono'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { secureHeaders } from 'hono/secure-headers'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { AppEnv } from './env'
 import { AppError, isAppError } from '@/shared/errors'
 import { LIMITS } from '@/shared/constants'
+import { dateInTimeZone } from '@/shared/calendar'
 import {
   OAUTH_STATE_TTL_SECONDS,
   SESSION_COOKIE,
@@ -39,19 +40,37 @@ import {
 import { clientIdentifier, enforceRateLimit, readRateLimitMax } from './rate-limit'
 import {
   acceptInvitation,
+  closeBudgetPeriod,
   completeOnboarding,
+  createBudgetItem,
+  createBudgetPeriod,
+  createFundingRecord,
   createInvitation,
   createSession,
+  createTransfer,
+  deleteBudgetItem,
+  deleteFinancialEvent,
+  getBudgetWorkspace,
   getFinancialEventDetail,
+  getHistory,
   getHouseholdForMember,
   getHouseholdOverview,
   getMe,
   listInvitations,
   previewInvitation,
+  previewSummaryReport,
+  recordAccountAdjustment,
+  recordDetailEvent,
   removeMember,
+  reopenBudgetPeriod,
   resolveSession,
+  reviseBudgetItem,
   revokeInvitation,
   revokeSessionByHash,
+  saveMonthlyReview,
+  saveSummaryReport,
+  updateBudgetItem,
+  updateFinancialEvent,
   updateHousehold,
   updateUserProfile,
   upsertUserByOidc,
@@ -192,7 +211,7 @@ app.get('/api/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 2,
+    phase: 3,
     time: new Date().toISOString(),
   }),
 )
@@ -546,6 +565,221 @@ app.post('/api/invitations/:id/revoke', requireAuth, async (c) => {
     nowMs: Date.now(),
   })
   return c.json({ invitation })
+})
+
+// ---------------------------------------------------------------------------
+// Phase 3: budget workspace, funding, detail events, summary reports, history
+// ---------------------------------------------------------------------------
+
+function withOperationContext(
+  c: Context<AppContext>,
+  membership: NonNullable<AuthenticatedIdentity['membership']>,
+  body: unknown,
+): Record<string, unknown> {
+  const auth = c.get('auth')
+  const raw =
+    body !== null && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {}
+  return {
+    ...raw,
+    householdId: membership.household.id,
+    actorUserId: auth.user.id,
+    today: dateInTimeZone(Date.now(), membership.household.timezone),
+  }
+}
+
+function queryText(value: string | undefined): string | undefined {
+  return value && value.trim() ? value.trim() : undefined
+}
+
+app.get('/api/budget', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const month = queryText(c.req.query('month')) ?? null
+  const workspace = await getBudgetWorkspace(c.env.DB, {
+    householdId: membership.household.id,
+    month,
+    nowMs: Date.now(),
+  })
+  return c.json(workspace)
+})
+
+app.post('/api/budget/periods', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createBudgetPeriod(
+    c.env.DB,
+    withOperationContext(c, membership, body),
+  )
+  return c.json(result, 201)
+})
+
+app.post('/api/budget/periods/:id/close', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.periodId = c.req.param('id')
+  const result = await closeBudgetPeriod(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/budget/periods/:id/reopen', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.periodId = c.req.param('id')
+  const result = await reopenBudgetPeriod(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/budget/items', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createBudgetItem(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result, 201)
+})
+
+app.patch('/api/budget/items/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.itemId = c.req.param('id')
+  const result = await updateBudgetItem(c.env.DB, input)
+  return c.json(result)
+})
+
+app.delete('/api/budget/items/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.itemId = c.req.param('id')
+  const result = await deleteBudgetItem(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/budget/items/:id/revisions', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.itemId = c.req.param('id')
+  const result = await reviseBudgetItem(c.env.DB, input)
+  return c.json(result, 201)
+})
+
+app.post('/api/budget/items/:id/funding', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.itemId = c.req.param('id')
+  const result = await createFundingRecord(c.env.DB, input)
+  return c.json(result, 201)
+})
+
+app.post('/api/budget/review', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await saveMonthlyReview(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result)
+})
+
+app.post('/api/events', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await recordDetailEvent(
+    c.env.DB,
+    withOperationContext(c, membership, body) as unknown as Parameters<typeof recordDetailEvent>[1],
+  )
+  return c.json(result, 201)
+})
+
+app.patch('/api/events/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.eventId = c.req.param('id')
+  const result = await updateFinancialEvent(c.env.DB, input)
+  return c.json(result)
+})
+
+app.delete('/api/events/:id', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const input = withOperationContext(c, membership, body)
+  input.eventId = c.req.param('id')
+  const result = await deleteFinancialEvent(c.env.DB, input)
+  return c.json(result)
+})
+
+app.post('/api/transfers', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await createTransfer(
+    c.env.DB,
+    withOperationContext(c, membership, body) as unknown as Parameters<typeof createTransfer>[1],
+  )
+  return c.json(result, 201)
+})
+
+app.post('/api/adjustments', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await recordAccountAdjustment(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result, 201)
+})
+
+app.post('/api/summary-reports/preview', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await previewSummaryReport(c.env.DB, body, {
+    householdId: membership.household.id,
+    today: dateInTimeZone(Date.now(), membership.household.timezone),
+  })
+  return c.json(result)
+})
+
+app.post('/api/summary-reports', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await saveSummaryReport(
+    c.env.DB,
+    withOperationContext(c, membership, body) as unknown as Parameters<typeof saveSummaryReport>[1],
+  )
+  return c.json(result, 201)
+})
+
+app.get('/api/history', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const limitRaw = queryText(c.req.query('limit'))
+  const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined
+  const result = await getHistory(c.env.DB, membership.household.id, {
+    month: queryText(c.req.query('month')) ?? null,
+    accountId: queryText(c.req.query('accountId')) ?? null,
+    budgetItemId: queryText(c.req.query('budgetItemId')) ?? null,
+    createdBy: queryText(c.req.query('createdBy')) ?? null,
+    search: queryText(c.req.query('search')) ?? null,
+    kind: queryText(c.req.query('kind')) ?? null,
+    status: queryText(c.req.query('status')) ?? null,
+    limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
+  })
+  return c.json(result)
 })
 
 // ---------------------------------------------------------------------------

@@ -24,6 +24,7 @@ import {
   type Page,
 } from 'playwright'
 import { findChromium } from '../scripts/find-chromium'
+import type { BudgetItemView, BudgetWorkspace } from '../src/shared/phase3'
 
 const repo = path.resolve(import.meta.dir, '..')
 const screenshotsDir = path.join(repo, 'test-results', 'phase-2')
@@ -289,7 +290,7 @@ describe('Worker API and public SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(2)
+    expect(body.phase).toBe(3)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)
@@ -1185,16 +1186,17 @@ describe('Mobile shell at 390px', () => {
         // Bottom tab navigation works via tap.
         await page.locator('.m-bottom .m-tab', { hasText: 'Budget' }).tap()
         await page.waitForURL('**/budget')
-        await waitForHeading(page, 'Budget')
+        await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
         await waitForActiveLinks(page, '.m-bottom .m-tab[aria-current="page"]', ['Budget'])
-        expect(await page.locator('.main').textContent()).toContain('Layar ini hadir di phase berikutnya')
+        expect(await page.locator('.main').textContent()).toContain('Tambah pos pertama')
         expect(await page.locator('.m-top').isVisible()).toBe(true)
 
         await page.locator('.m-bottom .m-tab.fab').tap()
         await page.waitForURL('**/catat')
-        await waitForHeading(page, 'Catat & Riwayat')
+        await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
         await waitForActiveLinks(page, '.m-bottom .m-tab[aria-current="page"]', ['Catat'])
-        expect(await page.locator('.main').textContent()).toContain('Akun, ruang keluarga, saldo awal, dan data onboarding kamu sudah nyata')
+        expect(await page.locator('.main').textContent()).toContain('Catat transaksi detail')
+        expect(await page.locator('[data-testid="catat-mode-pills"]').isVisible()).toBe(true)
 
         await page.locator('.m-top a[aria-label="Pengaturan"]').tap()
         await page.waitForURL('**/pengaturan')
@@ -1211,5 +1213,1058 @@ describe('Mobile shell at 390px', () => {
         expect(await page.locator('[data-testid="google-signin"]').first().isVisible()).toBe(true)
       },
     )
+  })
+})
+
+function nextMonthKey(month: string): string {
+  const [yearText, monthText] = month.split('-')
+  const year = Number(yearText)
+  const monthNumber = Number(monthText)
+  if (monthNumber === 12) return `${year + 1}-01`
+  return `${year}-${String(monthNumber + 1).padStart(2, '0')}`
+}
+
+function previousDayKey(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`)
+  parsed.setUTCDate(parsed.getUTCDate() - 1)
+  return parsed.toISOString().slice(0, 10)
+}
+
+describe('Phase 3 monthly budget, recording, summary and history flows', () => {
+  const householdName = 'Keluarga Phase3'
+  let storage: BrowserContextOptions['storageState']
+  let today = ''
+  let month = ''
+  let bankId = ''
+  let cashId = ''
+  let pocketId = ''
+  let dapurId = ''
+  let transportId = ''
+  let hiburanId = ''
+  let goalId = ''
+
+  async function api<T>(
+    page: Page,
+    pathName: string,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<{ status: number; body: T }> {
+    const result = await page.evaluate(
+      async ({ pathName: target, init: requestInit }) => {
+        const response = await fetch(target, {
+          method: requestInit.method ?? 'GET',
+          headers:
+            requestInit.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: requestInit.body !== undefined ? JSON.stringify(requestInit.body) : undefined,
+        })
+        const text = await response.text()
+        let body: unknown
+        try {
+          body = text ? JSON.parse(text) : null
+        } catch {
+          body = text
+        }
+        return { status: response.status, body }
+      },
+      { pathName, init },
+    )
+    return result as { status: number; body: T }
+  }
+
+  async function loadWorkspace(page: Page, monthKey?: string): Promise<BudgetWorkspace> {
+    const pathName = monthKey ? `/api/budget?month=${encodeURIComponent(monthKey)}` : '/api/budget'
+    const result = await api<BudgetWorkspace>(page, pathName)
+    expect(result.status).toBe(200)
+    return result.body
+  }
+
+  async function waitWorkspace(
+    page: Page,
+    predicate: (workspace: BudgetWorkspace) => boolean,
+    message: string,
+    monthKey?: string,
+  ): Promise<BudgetWorkspace> {
+    let latest: BudgetWorkspace | null = null
+    await waitUntil(async () => {
+      const workspace = await loadWorkspace(page, monthKey)
+      latest = workspace
+      return predicate(workspace)
+    }, message)
+    if (!latest) throw new Error(`Workspace was not loaded for: ${message}`)
+    return latest
+  }
+
+  function itemNamed(workspace: BudgetWorkspace, name: string): BudgetItemView {
+    const found = workspace.items.find((item) => item.name === name)
+    if (!found) throw new Error(`Budget item not found: ${name}`)
+    return found
+  }
+
+  function accountNamed(workspace: BudgetWorkspace, name: string): BudgetWorkspace['accounts'][number] {
+    const found = workspace.accounts.find((account) => account.name === name)
+    if (!found) throw new Error(`Account not found: ${name}`)
+    return found
+  }
+
+  function itemCard(page: Page, name: string): Locator {
+    return page.locator(`[data-testid="budget-item-card"][data-item-name=${JSON.stringify(name)}]`)
+  }
+
+  async function readAuditActions(householdId: string): Promise<string[]> {
+    const db = new Database(previewDbPath, { readonly: true })
+    try {
+      const rows = db
+        .query('SELECT DISTINCT action FROM audit_events WHERE household_id = ?')
+        .all(householdId) as Array<{ action: string }>
+      return rows.map((row) => row.action)
+    } finally {
+      db.close()
+    }
+  }
+
+  test('S-01 setup: fresh household, add/edit/revise/delete budget item and plan warnings', async () => {
+    await withPage({ width: 1440, height: 900 }, async (page) => {
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await signInWithGoogle(page, ACCOUNT.eighth)
+      await page.waitForURL('**/onboarding')
+      await page.locator('[data-testid="onboarding-wizard"]').waitFor()
+
+      const onboardingResult = (await page.evaluate(async (name) => {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Jakarta',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(new Date())
+        const part = (type: string) => parts.find((item) => item.type === type)?.value ?? ''
+        const openingDate = `${part('year')}-${part('month')}-${part('day')}`
+        const response = await fetch('/api/onboarding', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            householdName: name,
+            timezone: 'Asia/Jakarta',
+            accounts: [
+              {
+                name: 'Bank Utama',
+                type: 'bank',
+                owner: 'joint',
+                openingBalance: 10_000_000,
+                openingDate,
+              },
+              {
+                name: 'Dompet Tunai',
+                type: 'cash',
+                owner: 'joint',
+                openingBalance: 2_000_000,
+                openingDate,
+              },
+              {
+                name: 'Kantong Dapur',
+                type: 'pocket',
+                owner: 'joint',
+                openingBalance: 1_000_000,
+                openingDate,
+              },
+            ],
+            budgetItems: [
+              {
+                name: 'Belanja Dapur',
+                kind: 'expense',
+                owner: 'joint',
+                plannedAmount: 1_500_000,
+                mode: 'summary_pocket',
+                pocketAccountIndex: 2,
+              },
+              {
+                name: 'Transportasi',
+                kind: 'expense',
+                owner: 'joint',
+                plannedAmount: 1_000_000,
+                mode: 'detail',
+              },
+              {
+                name: 'Hiburan',
+                kind: 'expense',
+                owner: 'joint',
+                plannedAmount: 500_000,
+                mode: 'summary_total',
+              },
+              {
+                name: 'Dana Rumah',
+                kind: 'goal_deposit',
+                owner: 'joint',
+                plannedAmount: 1_000_000,
+                goalIndex: 0,
+              },
+            ],
+            goals: [
+              {
+                name: 'Dana Rumah',
+                targetAmount: 20_000_000,
+                accountIndex: 0,
+                initialAllocation: 4_000_000,
+              },
+            ],
+            invite: null,
+          }),
+        })
+        return { status: response.status, body: await response.json() }
+      }, householdName)) as { status: number; body: { householdId?: string } }
+
+      expect(onboardingResult.status).toBe(201)
+      expect(onboardingResult.body.householdId).toBeTruthy()
+
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      await waitForText(page.locator('.main h1'), 'Ringkasan Keluarga')
+      await waitForText(page.locator('.topbar-sub'), householdName)
+      await page.locator('[data-testid="summary-completeness-banner"]').waitFor()
+      expect(await page.locator('[data-testid="summary-budget-item"]').count()).toBe(4)
+      expect(await page.locator('[data-testid="summary-realization"]').isVisible()).toBe(true)
+      storage = await page.context().storageState()
+
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      await waitUntil(
+        async () =>
+          ((await page.locator('[data-testid="budget-month-label"]').textContent()) ?? '').trim()
+            .length > 0,
+        'budget month label',
+      )
+      expect(await page.locator('[data-testid="budget-item-card"]').count()).toBe(3)
+      expect(await page.locator('[data-testid="budget-goal-card"]').count()).toBe(1)
+      expect(await page.locator('[data-testid="budget-warning-UNBALANCED_PLAN"]').isVisible()).toBe(true)
+      expect(await page.locator('[data-testid="budget-warning-UNFUNDED_PLAN"]').isVisible()).toBe(true)
+      expect(await page.locator('[data-testid="budget-incomplete-banner"]').isVisible()).toBe(true)
+
+      // Add a new category.
+      await page.locator('[data-testid="budget-add-item"]').click()
+      await page.locator('[data-testid="item-form"]').waitFor()
+      await page.locator('[data-testid="item-name"]').fill('Kesehatan')
+      await page.locator('[data-testid="item-amount"]').fill('300.000')
+      await page.locator('[data-testid="item-mode"]').selectOption('detail')
+      await page.locator('[data-testid="item-save"]').click()
+      await waitForToast(page, 'Pos budget ditambahkan')
+      await waitWorkspace(
+        page,
+        (workspace) => workspace.items.some((item) => item.name === 'Kesehatan'),
+        'new budget item Kesehatan to appear',
+      )
+
+      // Edit the new category (name + note).
+      await itemCard(page, 'Kesehatan').locator('[data-testid="budget-item-edit"]').click()
+      await page.locator('[data-testid="item-form"]').waitFor()
+      await page.locator('[data-testid="item-name"]').fill('Kesehatan & Obat')
+      await page.locator('[data-testid="item-note"]').fill('Vitamin dan obat keluarga')
+      await page.locator('[data-testid="item-save"]').click()
+      await waitForToast(page, 'Pos budget diperbarui')
+      await waitWorkspace(
+        page,
+        (workspace) => workspace.items.some((item) => item.name === 'Kesehatan & Obat'),
+        'budget item rename to appear',
+      )
+
+      // Revise the running budget and keep the initial plan transparent.
+      await itemCard(page, 'Kesehatan & Obat').locator('[data-testid="budget-item-revise"]').click()
+      await page.locator('[data-testid="revision-amount"]').fill('350.000')
+      await page.locator('[data-testid="revision-reason"]').fill('Naik karena vitamin')
+      await page.locator('[data-testid="revision-save"]').click()
+      await waitForToast(page, 'Revisi budget tersimpan')
+      const revisedWorkspace = await waitWorkspace(
+        page,
+        (workspace) => {
+          const item = workspace.items.find((entry) => entry.name === 'Kesehatan & Obat')
+          return Boolean(item && item.currentBudget === 350_000)
+        },
+        'revised budget 350000',
+      )
+      const revisedItem = itemNamed(revisedWorkspace, 'Kesehatan & Obat')
+      expect(revisedItem.plannedAmount).toBe(300_000)
+      expect(revisedItem.revisionsTotal).toBe(50_000)
+      expect(revisedItem.revisions.length).toBe(1)
+      expect(revisedItem.revisions[0]?.reason).toBe('Naik karena vitamin')
+      expect(revisedItem.revisions[0]?.beforeAmount).toBe(300_000)
+      expect(revisedItem.revisions[0]?.afterAmount).toBe(350_000)
+
+      // Delete the unreferenced category.
+      await itemCard(page, 'Kesehatan & Obat').locator('[data-testid="budget-item-delete"]').click()
+      await page.locator('[data-testid="delete-item-confirm"]').click()
+      await waitForToast(page, 'Pos budget dihapus')
+      const afterDelete = await waitWorkspace(
+        page,
+        (workspace) => !workspace.items.some((item) => item.name === 'Kesehatan & Obat'),
+        'budget item to be deleted',
+      )
+
+      today = afterDelete.today
+      month = afterDelete.month
+      bankId = accountNamed(afterDelete, 'Bank Utama').id
+      cashId = accountNamed(afterDelete, 'Dompet Tunai').id
+      pocketId = accountNamed(afterDelete, 'Kantong Dapur').id
+      dapurId = itemNamed(afterDelete, 'Belanja Dapur').id
+      transportId = itemNamed(afterDelete, 'Transportasi').id
+      hiburanId = itemNamed(afterDelete, 'Hiburan').id
+      goalId = itemNamed(afterDelete, 'Dana Rumah').goalId ?? ''
+      expect(goalId).toBeTruthy()
+    })
+  })
+
+  test('S-02/AC-08 funding via transfer, new income and external source never changes budget unless explicitly revised', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+
+      // 1) Account transfer to the linked pocket: two-sided transfer, budget unchanged.
+      await itemCard(page, 'Belanja Dapur').locator('[data-testid="budget-item-fund"]').click()
+      await page.locator('[data-testid="funding-form"]').waitFor()
+      expect(await page.locator('[data-testid="funding-item"]').inputValue()).toBe(dapurId)
+      await page.locator('[data-testid="funding-amount"]').fill('200.000')
+      await page.locator('[data-testid="funding-source-account"]').selectOption(bankId)
+      await page.locator('[data-testid="funding-date"]').fill(today)
+      await page.locator('[data-testid="funding-save"]').click()
+      await waitForToast(page, 'Pendanaan tersimpan tanpa mengubah budget')
+      let workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').fundedAmount === 200_000,
+        'Belanja Dapur funding 200000',
+      )
+      let dapur = itemNamed(workspace, 'Belanja Dapur')
+      expect(dapur.currentBudget).toBe(1_500_000)
+      expect(dapur.plannedAmount).toBe(1_500_000)
+      expect(dapur.fundingRecords.length).toBe(1)
+      expect(dapur.fundingRecords[0]?.sourceType).toBe('account_transfer')
+      expect(dapur.fundingRecords[0]?.sourceEventId).toBeTruthy()
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(9_800_000)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(1_200_000)
+
+      // 2) New income directly into the linked pocket: budget unchanged, pocket increases.
+      await itemCard(page, 'Belanja Dapur').locator('[data-testid="budget-item-fund"]').click()
+      await page.locator('[data-testid="funding-form"]').waitFor()
+      await page.locator('[data-testid="funding-amount"]').fill('50.000')
+      await page.locator('[data-testid="funding-source-type"]').selectOption('new_income')
+      expect(await page.locator('[data-testid="funding-source-account"]').count()).toBe(0)
+      await page.locator('[data-testid="funding-date"]').fill(today)
+      await page.locator('[data-testid="funding-save"]').click()
+      await waitForToast(page, 'Pendanaan tersimpan tanpa mengubah budget')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').fundedAmount === 250_000,
+        'Belanja Dapur funding 250000',
+      )
+      dapur = itemNamed(workspace, 'Belanja Dapur')
+      expect(dapur.currentBudget).toBe(1_500_000)
+      expect(dapur.fundingRecords.some((record) => record.sourceType === 'new_income')).toBe(true)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(1_250_000)
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(9_800_000)
+
+      // 3) External unreconciled funding with explicit separate revision.
+      const balancesBeforeExternal = {
+        bank: accountNamed(workspace, 'Bank Utama').cachedBalance,
+        cash: accountNamed(workspace, 'Dompet Tunai').cachedBalance,
+        pocket: accountNamed(workspace, 'Kantong Dapur').cachedBalance,
+      }
+      await page.locator('[data-testid="budget-add-funding"]').click()
+      await page.locator('[data-testid="funding-form"]').waitFor()
+      await page.locator('[data-testid="funding-item"]').selectOption(transportId)
+      await page.locator('[data-testid="funding-amount"]').fill('100.000')
+      await page.locator('[data-testid="funding-source-type"]').selectOption('external_unreconciled')
+      expect(await page.locator('[data-testid="funding-source-account"]').count()).toBe(0)
+      await page.locator('[data-testid="funding-date"]').fill(today)
+      await page.locator('[data-testid="funding-also-revise"]').check()
+      await page.locator('[data-testid="funding-save"]').click()
+      await waitForToast(page, 'Pendanaan tersimpan dan revisi budget terpisah dibuat')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Transportasi').currentBudget === 1_100_000,
+        'Transportasi current budget 1100000',
+      )
+      const transport = itemNamed(workspace, 'Transportasi')
+      expect(transport.plannedAmount).toBe(1_000_000)
+      expect(transport.revisionsTotal).toBe(100_000)
+      expect(transport.revisions.length).toBe(1)
+      expect(transport.fundingRecords.length).toBe(1)
+      expect(transport.fundingRecords[0]?.sourceType).toBe('external_unreconciled')
+      expect(transport.fundingRecords[0]?.unreconciled).toBe(true)
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(balancesBeforeExternal.bank)
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(balancesBeforeExternal.cash)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(balancesBeforeExternal.pocket)
+
+      // 4) External funding without explicit revision leaves budget untouched.
+      await page.locator('[data-testid="budget-add-funding"]').click()
+      await page.locator('[data-testid="funding-form"]').waitFor()
+      await page.locator('[data-testid="funding-item"]').selectOption(hiburanId)
+      await page.locator('[data-testid="funding-amount"]').fill('25.000')
+      await page.locator('[data-testid="funding-source-type"]').selectOption('external_unreconciled')
+      await page.locator('[data-testid="funding-date"]').fill(today)
+      await page.locator('[data-testid="funding-save"]').click()
+      await waitForToast(page, 'Pendanaan tersimpan tanpa mengubah budget')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Hiburan').fundedAmount === 25_000,
+        'Hiburan funding 25000',
+      )
+      expect(itemNamed(workspace, 'Hiburan').currentBudget).toBe(500_000)
+      expect(itemNamed(workspace, 'Hiburan').revisions.length).toBe(0)
+    })
+  })
+
+  test('S-03/AC-04/AC-14 detail income, expense, transfer, refund, adjustment, edit, delete, audit and mode lock', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="detail-event-form"]').waitFor()
+
+      // Expense on detail item reduces account balance and increases realization.
+      await page.locator('[data-testid="tx-amount"]').fill('100.000')
+      await page.locator('[data-testid="tx-date"]').fill(today)
+      await page.locator('[data-testid="tx-account"]').selectOption(cashId)
+      await page.locator('[data-testid="tx-item"]').selectOption(transportId)
+      await page.locator('[data-testid="tx-description"]').fill('Bensin minggu 1')
+      await page.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(page, 'Transaksi tersimpan')
+      await waitForText(page.locator('[data-testid="tx-last-message"]'), 'saldo rekening diperbarui')
+      let workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Transportasi').realization === 100_000,
+        'Transportasi realization 100000',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(1_900_000)
+      expect(itemNamed(workspace, 'Transportasi').realizationSource).toBe('detail')
+
+      // Income increases recorded income and bank balance.
+      await page.locator('[data-testid="tx-kind-income"]').click()
+      await page.locator('[data-testid="tx-amount"]').fill('300.000')
+      await page.locator('[data-testid="tx-date"]').fill(today)
+      await page.locator('[data-testid="tx-account"]').selectOption(bankId)
+      await page.locator('[data-testid="tx-description"]').fill('Bonus proyek')
+      await page.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(page, 'Transaksi tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => entry.totals.recordedIncome === 350_000,
+        'recorded income 350000 including 50000 new income funding',
+      )
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(10_100_000)
+
+      // Transfer is one two-sided event and keeps total balance unchanged.
+      await page.locator('[data-testid="mode-transfer"]').click()
+      await page.locator('[data-testid="transfer-form"]').waitFor()
+      await page.locator('[data-testid="transfer-from"]').selectOption(bankId)
+      await page.locator('[data-testid="transfer-to"]').selectOption(cashId)
+      await page.locator('[data-testid="transfer-amount"]').fill('150.000')
+      await page.locator('[data-testid="transfer-date"]').fill(today)
+      await page.locator('[data-testid="transfer-description"]').fill('Isi dompet tunai')
+      await waitForText(page.locator('[data-testid="transfer-preview"]'), 'Rp0')
+      await page.locator('[data-testid="transfer-submit"]').click()
+      await waitForToast(page, 'Transfer tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) =>
+          accountNamed(entry, 'Bank Utama').cachedBalance === 9_950_000 &&
+          accountNamed(entry, 'Dompet Tunai').cachedBalance === 2_050_000,
+        'transfer balances',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(2_050_000)
+
+      // Refund linked to the original expense reduces realization, not new income.
+      await page.locator('[data-testid="mode-detail"]').click()
+      await page.locator('[data-testid="detail-event-form"]').waitFor()
+      await page.locator('[data-testid="tx-kind-refund"]').click()
+      await page.locator('[data-testid="tx-amount"]').fill('20.000')
+      await page.locator('[data-testid="tx-date"]').fill(today)
+      await page.locator('[data-testid="tx-account"]').selectOption(cashId)
+      await page.locator('[data-testid="tx-item"]').selectOption(transportId)
+      await page.locator('[data-testid="tx-refund-of"]').waitFor()
+      await waitUntil(
+        async () => (await page.locator('[data-testid="tx-refund-of"] option').count()) > 1,
+        'refund original expense option',
+      )
+      await page.locator('[data-testid="tx-refund-of"]').selectOption({ index: 1 })
+      await page.locator('[data-testid="tx-description"]').fill('Refund bensin')
+      await page.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(page, 'Transaksi tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Transportasi').realization === 80_000,
+        'Transportasi realization 80000 after refund',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(2_070_000)
+      expect(workspace.totals.recordedIncome).toBe(350_000)
+
+      // Adjustment changes account balance only.
+      await page.locator('[data-testid="tx-kind-adjustment"]').click()
+      await page.locator('[data-testid="tx-amount"]').fill('-5.000')
+      await page.locator('[data-testid="tx-date"]').fill(today)
+      await page.locator('[data-testid="tx-account"]').selectOption(cashId)
+      await page.locator('[data-testid="tx-description"]').fill('Koreksi selisih kas')
+      await page.locator('[data-testid="tx-submit"]').click()
+      await waitForToast(page, 'Transaksi tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => accountNamed(entry, 'Dompet Tunai').cachedBalance === 2_065_000,
+        'cash balance 2065000 after adjustment',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(2_065_000)
+
+      // Edit the original expense from Riwayat: 100k -> 120k, realization becomes 100k.
+      const expenseRow = page.locator(
+        '[data-testid="history-row"][data-event-kind="expense"]',
+        { hasText: 'Bensin minggu 1' },
+      )
+      await expenseRow.locator('[data-testid="history-edit"]').click()
+      await page.locator('[data-testid="edit-event-modal"]').waitFor()
+      await page.locator('[data-testid="edit-event-amount"]').fill('120.000')
+      await page.locator('[data-testid="edit-event-save"]').click()
+      await waitForToast(page, 'Transaksi diperbarui')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Transportasi').realization === 100_000,
+        'Transportasi realization 100000 after edit',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(2_045_000)
+
+      // Delete the adjustment with confirmation: void status, balance restored.
+      const adjustmentRow = page.locator('[data-testid="history-row"][data-event-kind="adjustment"]')
+      await adjustmentRow.locator('[data-testid="history-delete"]').click()
+      await page.locator('[data-testid="delete-event-modal"]').waitFor()
+      await page.locator('[data-testid="delete-event-reason"]').fill('Salah input')
+      await page.locator('[data-testid="delete-event-confirm"]').click()
+      await waitForToast(page, 'Transaksi dibatalkan dan saldo dikembalikan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => accountNamed(entry, 'Dompet Tunai').cachedBalance === 2_050_000,
+        'cash balance restored to 2050000',
+      )
+      expect(accountNamed(workspace, 'Dompet Tunai').cachedBalance).toBe(2_050_000)
+      const voidRow = page.locator('[data-testid="history-row"][data-event-kind="adjustment"]')
+      await waitForText(voidRow, 'Dibatalkan')
+      expect(await voidRow.locator('[data-testid="history-delete"]').count()).toBe(0)
+
+      const actions = await readAuditActions(workspace.household.id)
+      expect(actions).toContain('financial_event.update')
+      expect(actions).toContain('financial_event.delete')
+      expect(actions).toContain('adjustment.create')
+      expect(actions).toContain('budget_item.revise')
+      expect(actions).toContain('funding.create')
+
+      // Mode lock: UI disables mode select, API rejects mode change with 409 MODE_LOCKED.
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      await itemCard(page, 'Transportasi').locator('[data-testid="budget-item-edit"]').click()
+      await page.locator('[data-testid="item-form"]').waitFor()
+      expect(await page.locator('[data-testid="item-mode"]').isDisabled()).toBe(true)
+      await waitForText(page.locator('[data-testid="item-form"]'), 'Mode terkunci')
+      await page.locator('.modal .acts button', { hasText: 'Batal' }).click()
+
+      const lockedWorkspace = await loadWorkspace(page)
+      const transportItem = itemNamed(lockedWorkspace, 'Transportasi')
+      const modeAttempt = await api<{ error?: { code?: string } }>(
+        page,
+        `/api/budget/items/${transportItem.id}`,
+        {
+          method: 'PATCH',
+          body: {
+            baseRevision: transportItem.revision,
+            mode: 'summary_total',
+            operationId: `e2e-mode-${Date.now()}`,
+          },
+        },
+      )
+      expect(modeAttempt.status).toBe(409)
+      expect(modeAttempt.body.error?.code).toBe('MODE_LOCKED')
+
+      // Item with records cannot be deleted.
+      await itemCard(page, 'Transportasi').locator('[data-testid="budget-item-delete"]').click()
+      await page.locator('[data-testid="delete-item-confirm"]').click()
+      await page.locator('[data-testid="delete-item-error"]').waitFor()
+      expect(await page.locator('[data-testid="delete-item-error"]').textContent()).toContain(
+        'tidak bisa dihapus',
+      )
+      await page.locator('.modal .acts button', { hasText: 'Batal' }).click()
+    })
+  })
+
+  test('S-04/AC-05/AC-06/AC-11/AC-12 cumulative total reports, mixed bank, duplicate submit and conflict resolution', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="summary-total-form"]').waitFor()
+      const before = await loadWorkspace(page)
+      const bankBefore = accountNamed(before, 'Bank Utama').cachedBalance
+
+      // First cumulative total 300k.
+      await page.locator('[data-testid="summary-total-amount"]').fill('300000')
+      await page.locator('[data-testid="summary-total-date"]').fill(today)
+      await waitForText(page.locator('[data-testid="summary-total-preview-realization"]'), 'Rp300.000')
+      await page.locator('[data-testid="summary-total-save"]').click()
+      await waitForToast(page, 'Laporan ringkas tersimpan')
+      let workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Hiburan').realization === 300_000,
+        'Hiburan realization 300000',
+      )
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(bankBefore)
+      expect(itemNamed(workspace, 'Hiburan').reports.length).toBe(1)
+
+      // Second cumulative total 450k replaces 300k, not 300k + 450k.
+      await page.locator('[data-testid="summary-total-amount"]').fill('450000')
+      await page.locator('[data-testid="summary-total-date"]').fill(today)
+      await waitForText(page.locator('[data-testid="summary-total-preview-realization"]'), 'Rp450.000')
+      await page.locator('[data-testid="summary-total-save"]').click()
+      await waitForToast(page, 'Laporan ringkas tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Hiburan').realization === 450_000,
+        'Hiburan realization 450000',
+      )
+      let hiburan = itemNamed(workspace, 'Hiburan')
+      expect(hiburan.realization).toBe(450_000)
+      expect(hiburan.reports.length).toBe(2)
+      expect(hiburan.reports.filter((report) => report.status === 'superseded').length).toBe(1)
+      expect(hiburan.reports.filter((report) => report.isCurrent).length).toBe(1)
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(bankBefore)
+
+      // AC-11: duplicate API request with the same operationId replays one report version.
+      const duplicateOp = `e2e-dup-${Date.now()}`
+      const dupBody = {
+        itemId: hiburanId,
+        method: 'total',
+        reportedTotal: 460_000,
+        conditionDate: today,
+        baseRevision: hiburan.reportRevision,
+        operationId: duplicateOp,
+      }
+      const dupFirst = await api<{ reportId?: string; error?: unknown }>(page, '/api/summary-reports', {
+        method: 'POST',
+        body: dupBody,
+      })
+      const dupSecond = await api<{ reportId?: string; error?: unknown }>(page, '/api/summary-reports', {
+        method: 'POST',
+        body: dupBody,
+      })
+      expect(dupFirst.status).toBeLessThan(300)
+      expect(dupSecond.status).toBeLessThan(300)
+      expect(dupSecond.body.reportId).toBe(dupFirst.body.reportId ?? '')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Hiburan').realization === 460_000,
+        'Hiburan realization 460000 after duplicate operation',
+      )
+      hiburan = itemNamed(workspace, 'Hiburan')
+      expect(hiburan.reports.length).toBe(3)
+      expect(hiburan.reportRevision).toBe(3)
+
+      // AC-11 UI: double submit event with the same operationId still creates one version.
+      await page.locator('[data-testid="summary-total-amount"]').fill('470000')
+      await page.locator('[data-testid="summary-total-date"]').fill(today)
+      await waitForText(page.locator('[data-testid="summary-total-preview-realization"]'), 'Rp470.000')
+      await page.locator('[data-testid="summary-total-form"]').evaluate((form) => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      await waitForToast(page, 'Laporan ringkas tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Hiburan').realization === 470_000,
+        'Hiburan realization 470000 after double submit',
+      )
+      hiburan = itemNamed(workspace, 'Hiburan')
+      expect(hiburan.reports.length).toBe(4)
+      expect(hiburan.reportRevision).toBe(4)
+
+      // AC-12: stale form conflicts with a newer server report; user explicitly applies theirs.
+      await waitForText(page.locator('[data-testid="summary-total-preview-realization"]'), 'Rp470.000')
+      const pageB = await page.context().newPage()
+      try {
+        await pageB.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+        await pageB.locator('[data-testid="summary-total-form"]').waitFor()
+        await waitForText(
+          pageB.locator('[data-testid="summary-total-preview-realization"]'),
+          'Rp470.000',
+        )
+        await pageB.locator('[data-testid="summary-total-amount"]').fill('500000')
+        await waitForText(
+          pageB.locator('[data-testid="summary-total-preview-realization"]'),
+          'Rp500.000',
+        )
+        await pageB.locator('[data-testid="summary-total-save"]').click()
+        await waitForToast(pageB, 'Laporan ringkas tersimpan')
+        await waitWorkspace(
+          pageB,
+          (entry) => itemNamed(entry, 'Hiburan').realization === 500_000,
+          'Hiburan realization 500000 from second page',
+        )
+
+        await page.locator('[data-testid="summary-total-save"]').click()
+        await page.locator('[data-testid="conflict-panel"]').waitFor()
+        const conflictText = (await page.locator('[data-testid="conflict-panel"]').textContent()) ?? ''
+        expect(conflictText).toContain('Rp470.000')
+        expect(conflictText).toContain('Rp500.000')
+        expect(conflictText).toContain('Tidak ada penimpaan diam-diam')
+        await page.locator('[data-testid="conflict-apply-mine"]').click()
+        await waitForToast(page, 'Laporan ringkas tersimpan')
+        workspace = await waitWorkspace(
+          page,
+          (entry) => {
+            const item = itemNamed(entry, 'Hiburan')
+            return item.reports.length === 6 && item.realization === 470_000
+          },
+          'conflict resolved with my number as new report version',
+        )
+        hiburan = itemNamed(workspace, 'Hiburan')
+        const currentReport = hiburan.reports.find((report) => report.isCurrent)
+        expect(currentReport?.reportedTotal).toBe(470_000)
+        expect(currentReport?.status).toBe('active')
+        expect(hiburan.reports.filter((report) => report.status === 'superseded').length).toBe(5)
+        expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(bankBefore)
+      } finally {
+        await pageB.close()
+      }
+    })
+  })
+
+  test('S-04/AC-07/AC-09/AC-10/AC-13 pocket reports, negative block and backdated funding review flag', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/catat?mode=summary_pocket`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="summary-pocket-form"]').waitFor()
+      expect(await page.locator('[data-testid="pocket-item"]').inputValue()).toBe(dapurId)
+
+      // First pocket report: opening 1.000.000 + inflows 250.000 - 0 - remaining 900.000 = 350.000.
+      await page.locator('[data-testid="pocket-remaining"]').fill('900000')
+      await page.locator('[data-testid="pocket-condition-date"]').fill(today)
+      await waitForText(page.locator('[data-testid="pocket-preview-realization"]'), 'Rp350.000')
+      await waitForText(page.locator('[data-testid="pocket-preview"]'), 'Rp1.000.000 + Rp250.000 - Rp0 - Rp900.000')
+      await page.locator('[data-testid="pocket-save"]').click()
+      await waitForToast(page, 'Laporan sisa kantong tersimpan')
+      let workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').realization === 350_000,
+        'pocket realization 350000',
+      )
+      let dapur = itemNamed(workspace, 'Belanja Dapur')
+      expect(dapur.currentBudget).toBe(1_500_000)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(900_000)
+      const reports = dapur.reports
+      let current = reports.find((report) => report.isCurrent)
+      expect(current?.reportedRemaining).toBe(900_000)
+      expect(current?.appliedAccountDelta).toBe(-350_000)
+
+      // Second pocket report applies only the delta from the previous applied report.
+      await page.locator('[data-testid="pocket-remaining"]').fill('800000')
+      await page.locator('[data-testid="pocket-condition-date"]').fill(today)
+      await waitForText(page.locator('[data-testid="pocket-preview-realization"]'), 'Rp450.000')
+      await page.locator('[data-testid="pocket-save"]').click()
+      await waitForToast(page, 'Laporan sisa kantong tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').realization === 450_000,
+        'pocket realization 450000',
+      )
+      dapur = itemNamed(workspace, 'Belanja Dapur')
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(800_000)
+      expect(dapur.reports.length).toBe(2)
+      current = dapur.reports.find((report) => report.isCurrent)
+      const superseded = dapur.reports.find((report) => report.status === 'superseded')
+      expect(current?.appliedAccountDelta).toBe(-450_000)
+      expect(superseded?.appliedAccountDelta).toBe(-350_000)
+      expect(accountNamed(workspace, 'Bank Utama').cachedBalance).toBe(9_950_000)
+
+      // Negative realization is blocked and never saved.
+      await page.locator('[data-testid="pocket-remaining"]').fill('2000000')
+      await page.locator('[data-testid="pocket-condition-date"]').fill(today)
+      await page.locator('[data-testid="negative-realization-banner"]').waitFor()
+      expect(await page.locator('[data-testid="pocket-save"]').isDisabled()).toBe(true)
+      expect(await page.locator('[data-testid="negative-realization-banner"]').textContent()).toContain(
+        'negatif',
+      )
+      workspace = await loadWorkspace(page)
+      expect(itemNamed(workspace, 'Belanja Dapur').reports.length).toBe(2)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(800_000)
+
+      // Fix the remaining amount and save a third report (realization 400k, balance 850k).
+      await page.locator('[data-testid="pocket-remaining"]').fill('850000')
+      await page.locator('[data-testid="pocket-condition-date"]').fill(today)
+      await page.locator('[data-testid="negative-realization-banner"]').waitFor({ state: 'hidden' })
+      await waitForText(page.locator('[data-testid="pocket-preview-realization"]'), 'Rp400.000')
+      await page.locator('[data-testid="pocket-save"]').click()
+      await waitForToast(page, 'Laporan sisa kantong tersimpan')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').realization === 400_000,
+        'pocket realization 400000',
+      )
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(850_000)
+      expect(itemNamed(workspace, 'Belanja Dapur').reports.length).toBe(3)
+
+      // AC-13: backdated funding after the condition date flags the current report needs_review.
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      await itemCard(page, 'Belanja Dapur').locator('[data-testid="budget-item-fund"]').click()
+      await page.locator('[data-testid="funding-form"]').waitFor()
+      await page.locator('[data-testid="funding-amount"]').fill('25.000')
+      await page.locator('[data-testid="funding-source-type"]').selectOption('new_income')
+      await page.locator('[data-testid="funding-date"]').fill(previousDayKey(today))
+      await page.locator('[data-testid="funding-save"]').click()
+      await waitForToast(page, 'Pendanaan tersimpan tanpa mengubah budget')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => itemNamed(entry, 'Belanja Dapur').needsReview,
+        'Belanja Dapur needs review after backdated funding',
+      )
+      dapur = itemNamed(workspace, 'Belanja Dapur')
+      expect(dapur.reportStatus).toBe('needs_review')
+      expect(dapur.fundedAmount).toBe(275_000)
+      expect(dapur.currentBudget).toBe(1_500_000)
+      expect(accountNamed(workspace, 'Kantong Dapur').cachedBalance).toBe(875_000)
+      expect(await page.locator('[data-testid="budget-incomplete-banner"]').isVisible()).toBe(true)
+      await waitForText(itemCard(page, 'Belanja Dapur'), 'Perlu ditinjau')
+    })
+  })
+
+  test('S-05 review checklist, close incomplete month, closed guard and reopen', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="budget-open-review"]').click()
+      await page.locator('[data-testid="review-panel"]').waitFor()
+
+      const checkboxes = page.locator('[data-testid="review-panel"] input[type="checkbox"]')
+      const checkboxCount = await checkboxes.count()
+      expect(checkboxCount).toBe(4)
+      for (let index = 0; index < checkboxCount; index += 1) {
+        await checkboxes.nth(index).check()
+      }
+      await page.locator('[data-testid="review-panel"] textarea[name="note"]').fill('Review bulan selesai')
+      await page.locator('[data-testid="review-save"]').click()
+      await waitForToast(page, 'Review bulan tersimpan')
+      let workspace = await waitWorkspace(
+        page,
+        (entry) => entry.review.note === 'Review bulan selesai',
+        'monthly review note saved',
+      )
+      expect(
+        workspace.review.checklist
+          .filter((item) => ['categories', 'balances', 'goals', 'variance'].includes(item.key))
+          .every((item) => item.checked),
+      ).toBe(true)
+      expect(workspace.review.acknowledgements.length).toBe(1)
+      expect(workspace.review.acknowledgements[0]?.name).toBe('Fajar Nugroho')
+
+      await page.locator('[data-testid="budget-close-open"]').click()
+      await page.locator('[data-testid="close-period-confirm"]').waitFor()
+      expect(await page.locator('[data-testid="close-period-confirm"]').textContent()).toContain(
+        'belum lengkap',
+      )
+      await page.locator('[data-testid="close-period-confirm"]').click()
+      await waitForToast(page, 'Bulan ditutup')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => entry.period?.status === 'closed',
+        'period closed',
+      )
+      expect(workspace.period?.closeCompleteness).toBe('incomplete')
+      await page.locator('[data-testid="budget-closed-banner"]').waitFor()
+      expect(await page.locator('[data-testid="budget-add-item"]').count()).toBe(0)
+
+      // Closed period rejects new events with 409 PERIOD_CLOSED.
+      const blocked = await api<{ error?: { code?: string } }>(page, '/api/events', {
+        method: 'POST',
+        body: {
+          kind: 'income',
+          accountId: bankId,
+          amount: 1_000,
+          occurredOn: today,
+          description: 'Tidak boleh masuk bulan tertutup',
+          operationId: `e2e-closed-${Date.now()}`,
+        },
+      })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error?.code).toBe('PERIOD_CLOSED')
+
+      await page.goto(`${BASE}/catat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="catat-closed-banner"]').waitFor()
+      expect(await page.locator('[data-testid="tx-submit"]').isDisabled()).toBe(true)
+
+      // Reopen online restores editing.
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="budget-reopen"]').click()
+      await page.locator('[data-testid="reopen-period-confirm"]').click()
+      await waitForToast(page, 'Bulan dibuka ulang')
+      workspace = await waitWorkspace(
+        page,
+        (entry) => entry.period?.status === 'active',
+        'period reopened',
+      )
+      expect(workspace.period?.reopenCount).toBe(1)
+      expect(await page.locator('[data-testid="budget-add-item"]').isVisible()).toBe(true)
+
+      const actions = await readAuditActions(workspace.household.id)
+      expect(actions).toContain('monthly_review.save')
+      expect(actions).toContain('budget_period.close')
+      expect(actions).toContain('budget_period.reopen')
+      expect(actions).toContain('summary_report.needs_review')
+    })
+  })
+
+  test('AC-03 copy previous month copies structure and current plan only, without realization or history', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+      const source = await loadWorkspace(page)
+      const targetMonth = nextMonthKey(month)
+      expect(source.month).toBe(month)
+      const sourceMonthLabel =
+        (await page.locator('[data-testid="budget-month-label"]').textContent()) ?? ''
+
+      await page.locator('[data-testid="budget-next-month"]').click()
+      await page.locator('[data-testid="budget-empty"]').waitFor({ timeout: 20_000 })
+      await waitUntil(
+        async () =>
+          ((await page.locator('[data-testid="budget-month-label"]').textContent()) ?? '') !==
+          sourceMonthLabel,
+        'budget month label to advance to next month',
+      )
+      expect(await page.locator('[data-testid="budget-copy-prev"]').isVisible()).toBe(true)
+
+      await page.locator('[data-testid="budget-copy-prev"]').click()
+      await waitForToast(page, 'disalin')
+      const copied = await waitWorkspace(
+        page,
+        (entry) => entry.month === targetMonth && entry.items.length === source.items.length,
+        'next month copied from previous month',
+        targetMonth,
+      )
+      expect(copied.period?.status).toBe('active')
+      expect(copied.items.length).toBe(source.items.length)
+      for (const sourceItem of source.items) {
+        const copy = copied.items.find(
+          (item) => item.name === sourceItem.name && item.kind === sourceItem.kind,
+        )
+        if (!copy) throw new Error(`Copied item missing: ${sourceItem.name}`)
+        expect(copy.plannedAmount).toBe(sourceItem.currentBudget)
+        expect(copy.currentBudget).toBe(sourceItem.currentBudget)
+        expect(copy.revisions.length).toBe(0)
+        expect(copy.revisionsTotal).toBe(0)
+        expect(copy.fundingRecords.length).toBe(0)
+        expect(copy.reports.length).toBe(0)
+        if (sourceItem.mode === 'detail') {
+          expect(copy.realization).toBe(0)
+        } else {
+          expect(copy.realization).toBeNull()
+        }
+        expect(copy.reportRevision).toBe(0)
+        if (sourceItem.kind !== 'goal_deposit') {
+          if (sourceItem.mode === 'detail') {
+            expect(copy.unreported).toBe(false)
+          } else {
+            expect(copy.unreported).toBe(true)
+          }
+          expect(copy.mode).toBe(sourceItem.mode)
+        }
+        if (sourceItem.mode === 'summary_pocket') {
+          expect(copy.pocketAccountId).toBe(sourceItem.pocketAccountId)
+        }
+        if (sourceItem.kind === 'goal_deposit') {
+          expect(copy.goalId).toBe(sourceItem.goalId)
+        }
+      }
+      for (const account of source.accounts) {
+        const copiedAccount = copied.accounts.find((entry) => entry.id === account.id)
+        expect(copiedAccount?.cachedBalance).toBe(account.cachedBalance)
+      }
+      expect(await page.locator('[data-testid="budget-item-card"]').count()).toBe(3)
+      expect(await page.locator('[data-testid="budget-goal-card"]').count()).toBe(1)
+      expect(await page.locator('[data-testid="budget-incomplete-banner"]').isVisible()).toBe(true)
+    })
+  })
+
+  test('S-06 history filters and honest summary completeness banner', async () => {
+    await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
+      await page.goto(`${BASE}/riwayat`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="riwayat-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="history-rows"]').waitFor()
+      const rows = page.locator('[data-testid="history-row"]')
+      const totalRows = await rows.count()
+      expect(totalRows).toBeGreaterThan(5)
+
+      await page.locator('[data-testid="history-kind"]').selectOption('expense')
+      await waitUntil(async () => {
+        const kinds = await rows.evaluateAll((elements) =>
+          elements.map((element) => element.getAttribute('data-event-kind')),
+        )
+        return kinds.length > 0 && kinds.every((kind) => kind === 'expense')
+      }, 'history filtered to expense rows')
+      expect(await rows.count()).toBe(1)
+
+      await page.locator('[data-testid="history-reset"]').click()
+      await page.locator('[data-testid="history-status"]').selectOption('void')
+      await waitUntil(async () => (await rows.count()) === 1, 'history filtered to one void row')
+      await waitForText(rows.first(), 'Dibatalkan')
+      await waitForText(rows.first(), 'Koreksi selisih kas')
+
+      await page.locator('[data-testid="history-reset"]').click()
+      await page.locator('[data-testid="history-search"]').fill('Bensin')
+      await waitUntil(async () => (await rows.count()) === 2, 'history search Bensin')
+      await waitForText(rows.first(), 'Bensin')
+
+      await page.locator('[data-testid="history-reset"]').click()
+      await page.locator('[data-testid="history-month"]').selectOption(month)
+      await waitUntil(async () => {
+        const count = await rows.count()
+        if (count === 0) return false
+        const texts = await rows.allTextContents()
+        return texts.every((text) => text.includes(month))
+      }, 'history filtered by month')
+
+      await page.locator('[data-testid="history-reset"]').click()
+      await page.locator('[data-testid="history-account"]').selectOption(pocketId)
+      await waitUntil(async () => {
+        const count = await rows.count()
+        if (count === 0) return false
+        const texts = await rows.allTextContents()
+        return texts.every((text) => text.includes('Kantong Dapur'))
+      }, 'history filtered by pocket account')
+
+      await page.locator('[data-testid="history-reset"]').click()
+      await page.locator('[data-testid="history-item"]').selectOption(transportId)
+      await waitUntil(async () => {
+        const count = await rows.count()
+        if (count === 0) return false
+        const texts = await rows.allTextContents()
+        return texts.every((text) => text.includes('Pos: Transportasi'))
+      }, 'history filtered by budget item')
+
+      await page.locator('[data-testid="history-reset"]').click()
+      const workspace = await loadWorkspace(page)
+      await page.locator('[data-testid="history-recorder"]').selectOption(workspace.members[0]!.userId)
+      await waitUntil(async () => (await rows.count()) > 5, 'history filtered by recorder')
+
+      // Summary home: honest incomplete banner + reported realization values.
+      await page.goto(`${BASE}/`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="summary-completeness-banner"]').waitFor()
+      await waitForText(page.locator('[data-testid="summary-completeness-banner"]'), 'perlu ditinjau')
+      const summaryItems = page.locator('[data-testid="summary-budget-item"]')
+      expect(await summaryItems.count()).toBe(4)
+      const itemTexts = await summaryItems.allTextContents()
+      const dapurText = itemTexts.find((text) => text.includes('Belanja Dapur')) ?? ''
+      const transportText = itemTexts.find((text) => text.includes('Transportasi')) ?? ''
+      const hiburanText = itemTexts.find((text) => text.includes('Hiburan')) ?? ''
+      expect(dapurText).toContain('Realisasi Rp400.000')
+      expect(transportText).toContain('Realisasi Rp100.000')
+      expect(hiburanText).toContain('Realisasi Rp470.000')
+      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.val').textContent()).toBe(
+        'Rp12.875.000',
+      )
+      expect(await page.locator('.cols-4 .kpi').nth(0).locator('.sub').textContent()).toBe(
+        '3 rekening aktif',
+      )
+      expect(await page.locator('[data-testid="summary-realization"]').textContent()).toContain(
+        'Rp970.000',
+      )
+    })
   })
 })

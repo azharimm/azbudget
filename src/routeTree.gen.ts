@@ -15,6 +15,7 @@ import { Route as CatatRouteImport } from './routes/catat'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PengaturanRouteImport } from './routes/pengaturan'
 import { Route as RekeningRouteImport } from './routes/rekening'
+import { Route as RiwayatRouteImport } from './routes/riwayat'
 import { Route as TujuanRouteImport } from './routes/tujuan'
 import { Route as AuthErrorRouteImport } from './routes/auth/error'
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
@@ -49,6 +50,11 @@ const RekeningRoute = RekeningRouteImport.update({
   path: '/rekening',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RiwayatRoute = RiwayatRouteImport.update({
+  id: '/riwayat',
+  path: '/riwayat',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TujuanRoute = TujuanRouteImport.update({
   id: '/tujuan',
   path: '/tujuan',
@@ -72,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
+  '/riwayat': typeof RiwayatRoute
   '/tujuan': typeof TujuanRoute
   '/auth/error': typeof AuthErrorRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -83,6 +90,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
+  '/riwayat': typeof RiwayatRoute
   '/tujuan': typeof TujuanRoute
   '/auth/error': typeof AuthErrorRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -95,6 +103,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/pengaturan': typeof PengaturanRoute
   '/rekening': typeof RekeningRoute
+  '/riwayat': typeof RiwayatRoute
   '/tujuan': typeof TujuanRoute
   '/auth/error': typeof AuthErrorRoute
   '/invite/$token': typeof InviteTokenRoute
@@ -108,6 +117,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pengaturan'
     | '/rekening'
+    | '/riwayat'
     | '/tujuan'
     | '/auth/error'
     | '/invite/$token'
@@ -119,6 +129,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pengaturan'
     | '/rekening'
+    | '/riwayat'
     | '/tujuan'
     | '/auth/error'
     | '/invite/$token'
@@ -130,6 +141,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/pengaturan'
     | '/rekening'
+    | '/riwayat'
     | '/tujuan'
     | '/auth/error'
     | '/invite/$token'
@@ -142,6 +154,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   PengaturanRoute: typeof PengaturanRoute
   RekeningRoute: typeof RekeningRoute
+  RiwayatRoute: typeof RiwayatRoute
   TujuanRoute: typeof TujuanRoute
   AuthErrorRoute: typeof AuthErrorRoute
   InviteTokenRoute: typeof InviteTokenRoute
@@ -191,6 +204,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RekeningRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/riwayat': {
+      id: '/riwayat'
+      path: '/riwayat'
+      fullPath: '/riwayat'
+      preLoaderRoute: typeof RiwayatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tujuan': {
       id: '/tujuan'
       path: '/tujuan'
@@ -222,6 +242,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   PengaturanRoute: PengaturanRoute,
   RekeningRoute: RekeningRoute,
+  RiwayatRoute: RiwayatRoute,
   TujuanRoute: TujuanRoute,
   AuthErrorRoute: AuthErrorRoute,
   InviteTokenRoute: InviteTokenRoute,

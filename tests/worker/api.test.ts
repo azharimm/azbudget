@@ -26,7 +26,7 @@ describe('Hono API mounted at /api', () => {
     const body = (await response.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(2)
+    expect(body.phase).toBe(3)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
     expect(Object.keys(body).sort()).toEqual(['ok', 'phase', 'service', 'time'])
   })
