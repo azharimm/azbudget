@@ -21,7 +21,7 @@ Phase 5 menyelesaikan siklus penutupan bulan dan penelusuran riwayat perubahan: 
 | `bun run typecheck` (`tsr generate && tsc --noEmit`) | 0 error |
 | `bun test tests` | 184 lulus, 0 gagal, 5.969 assertion, 19 file (termasuk 3 skenario integrasi `services-phase5.test.ts`) |
 | `bun run build` | Sukses; aset klien + Worker di `dist/` |
-| `bun test e2e` (setelah build) | 30 lulus, 0 gagal, 868 assertion, 119,2 detik (16 Phase 2 + 8 Phase 3 + 5 Phase 4 + 1 skenario lengkap Phase 5 `AC-22/AC-23` + mobile 390 px) |
+| `bun test e2e` (setelah build) | 30 lulus, 0 gagal, 870 assertion, 119,3 detik (16 Phase 2 + 8 Phase 3 + 5 Phase 4 + 1 skenario lengkap Phase 5 `AC-22/AC-23` + mobile 390 px) |
 | `bun run deploy:check` | `wrangler deploy --dry-run` sukses: 112 file aset, total upload 2395,29 KiB (gzip 482,95 KiB); binding `DB`, `OAUTH_KV`, `BACKUPS`, `JOBS_QUEUE`, `APP_NAME`, `APP_ENV` terbaca |
 | `bun run db:migrate:local` | Tidak ada migrasi tertunda; skema Phase 1/2 sudah mencukupi |
 
