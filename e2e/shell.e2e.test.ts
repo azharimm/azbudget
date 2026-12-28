@@ -26,6 +26,7 @@ import {
 import { findChromium } from '../scripts/find-chromium'
 import type { BudgetItemView, BudgetWorkspace } from '../src/shared/phase3'
 import type { AccountsWorkspace, GoalsWorkspace, HouseholdSummaryView } from '../src/shared/phase4'
+import type { AuditResponse } from '../src/shared/phase5'
 import { formatRupiah, formatRupiahSigned } from '../src/shared/format'
 
 const repo = path.resolve(import.meta.dir, '..')
@@ -292,7 +293,7 @@ describe('Worker API and public SSR', () => {
     const body = (await health.json()) as { ok: boolean; service: string; phase: number; time: string }
     expect(body.ok).toBe(true)
     expect(body.service).toBe('AzBudget')
-    expect(body.phase).toBe(4)
+    expect(body.phase).toBe(5)
     expect(Number.isNaN(Date.parse(body.time))).toBe(false)
 
     const missing = await fetch(`${BASE}/api/unknown`)
@@ -2044,7 +2045,7 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
 
       const checkboxes = page.locator('[data-testid="review-panel"] input[type="checkbox"]')
       const checkboxCount = await checkboxes.count()
-      expect(checkboxCount).toBe(4)
+      expect(checkboxCount).toBe(7)
       for (let index = 0; index < checkboxCount; index += 1) {
         await checkboxes.nth(index).check()
       }
@@ -2058,7 +2059,11 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
       )
       expect(
         workspace.review.checklist
-          .filter((item) => ['categories', 'balances', 'goals', 'variance'].includes(item.key))
+          .filter((item) =>
+            ['categories', 'balances', 'goals', 'variance', 'remaining', 'notes', 'close_period'].includes(
+              item.key,
+            ),
+          )
           .every((item) => item.checked),
       ).toBe(true)
       expect(workspace.review.acknowledgements.length).toBe(1)
@@ -3217,6 +3222,287 @@ describe('Phase 4 accounts, goals, manual wealth and household summary flows', (
         expect(accountsOverflow).toBeLessThanOrEqual(0)
         await page.screenshot({
           path: path.join(screenshotsDir, 'phase4-accounts-390.png'),
+          fullPage: true,
+        })
+      },
+    )
+  })
+})
+
+describe('Phase 5 monthly review, close/reopen, copy next month and per-entity audit trail', () => {
+  async function api<T>(
+    page: Page,
+    pathName: string,
+    init: { method?: string; body?: unknown } = {},
+  ): Promise<{ status: number; body: T }> {
+    const result = await page.evaluate(
+      async ({ pathName: target, init: requestInit }) => {
+        const response = await fetch(target, {
+          method: requestInit.method ?? 'GET',
+          headers:
+            requestInit.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: requestInit.body !== undefined ? JSON.stringify(requestInit.body) : undefined,
+        })
+        const text = await response.text()
+        let body: unknown
+        try {
+          body = text ? JSON.parse(text) : null
+        } catch {
+          body = text
+        }
+        return { status: response.status, body }
+      },
+      { pathName, init },
+    )
+    return result as { status: number; body: T }
+  }
+
+  function nextMonthKey(month: string): string {
+    const [yearRaw, monthRaw] = month.split('-')
+    const year = Number(yearRaw)
+    const monthNum = Number(monthRaw)
+    if (monthNum === 12) return `${year + 1}-01`
+    return `${year}-${String(monthNum + 1).padStart(2, '0')}`
+  }
+
+  test('AC-22/AC-23: 7-step review, non-blocking partner read, incomplete close, copy next month without duplicate balances, reopen and entity audit', async () => {
+    let targetMonth = ''
+    let nextMonth = ''
+    let closedPeriodId = ''
+    let dapurItemId = ''
+    let cashBeforeCopy = 0
+    let reinviteToken = ''
+
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+
+      const inviteRes = await api<{ url: string }>(page, '/api/invitations', {
+        method: 'POST',
+        body: { email: 'partner@example.test', expiresInHours: 48 },
+      })
+      expect(inviteRes.status).toBe(201)
+      reinviteToken = decodeURIComponent(inviteRes.body.url.split('/invite/')[1] ?? '')
+      expect(reinviteToken).toBeTruthy()
+    })
+
+    await withPage({ width: 1440, height: 900 }, async (page, context) => {
+      await page.goto(`${BASE}/invite/${encodeURIComponent(reinviteToken)}`, {
+        waitUntil: 'networkidle',
+      })
+      await page.locator('[data-testid="invite-card"]').waitFor()
+      await signInWithGoogle(
+        page,
+        ACCOUNT.partner,
+        page.locator('[data-testid="invite-card"] [data-testid="google-signin"]'),
+      )
+      await page.locator('[data-testid="accept-invite"]').waitFor()
+      await page.locator('[data-testid="accept-invite"]').click()
+      await page.waitForURL((url) => new URL(url).pathname === '/')
+      await page.locator('[data-testid="summary-page"]').waitFor({ timeout: 20_000 })
+      partnerStorage = await context.storageState()
+    })
+
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-page"]').waitFor({ timeout: 20_000 })
+
+      const initialRes = await api<BudgetWorkspace>(page, '/api/budget')
+      expect(initialRes.status).toBe(200)
+      let workspace = initialRes.body
+      targetMonth = workspace.month
+      nextMonth = nextMonthKey(targetMonth)
+      closedPeriodId = workspace.period?.id ?? ''
+      expect(closedPeriodId).toBeTruthy()
+      const dapur = workspace.items.find((item) => item.name === 'Belanja Dapur')
+      dapurItemId = dapur?.id ?? ''
+      expect(dapurItemId).toBeTruthy()
+      cashBeforeCopy = workspace.accounts
+        .filter((account) => account.status === 'active')
+        .reduce((sum, account) => sum + account.cachedBalance, 0)
+
+      // 1. Open 7-step review, select remaining treatment & flag account, save.
+      await page.locator('[data-testid="budget-open-review"]').click()
+      await page.locator('[data-testid="review-panel"]').waitFor()
+      const checkboxes = page.locator('[data-testid="review-panel"] input[type="checkbox"]')
+      expect(await checkboxes.count()).toBe(7)
+      for (let i = 0; i < 7; i += 1) {
+        await checkboxes.nth(i).check()
+      }
+      await page.locator('[data-testid="review-treatment-carry_to_next_month"]').click()
+      const firstFlag = page.locator('[data-testid="review-account-flags"] button').first()
+      await firstFlag.click()
+      await page
+        .locator('[data-testid="review-panel"] textarea[name="note"]')
+        .fill('Review Phase 5: sisa dana dipertimbangkan bulan depan')
+      await page.locator('[data-testid="review-save"]').click()
+      await waitForToast(page, 'Review bulan tersimpan')
+
+      await waitUntil(async () => {
+        const res = await api<BudgetWorkspace>(page, `/api/budget?month=${targetMonth}`)
+        workspace = res.body
+        return workspace.review.remainingTreatment === 'carry_to_next_month'
+      }, 'review remainingTreatment persisted')
+      expect(workspace.review.checklist).toHaveLength(7)
+      expect(workspace.review.acknowledgements).toHaveLength(1)
+
+      // 2. AC-23: Close incomplete month with explicit confirmation & reason, without waiting for partner ack.
+      await page.locator('[data-testid="budget-close-open"]').click()
+      await page.locator('[data-testid="close-period-confirm"]').waitFor()
+      await page
+        .locator('[data-testid="close-period-reason"]')
+        .fill('Tutup akhir siklus dengan pos belum lengkap')
+      await page.locator('[data-testid="close-period-confirm"]').click()
+      await waitForToast(page, 'Bulan ditutup')
+      await page.locator('[data-testid="budget-closed-banner"]').waitFor()
+      expect(await page.locator('[data-testid="budget-closed-banner"]').textContent()).toContain(
+        'Ditutup dengan data belum lengkap',
+      )
+
+      // Closed period rejects API mutations across budget, review, events, and transfers.
+      const blockedReview = await api<{ error?: { code?: string } }>(page, '/api/budget/review', {
+        method: 'POST',
+        body: {
+          periodId: closedPeriodId,
+          checklist: [{ key: 'categories', checked: true }],
+          operationId: `e2e-p5-rev-${Date.now()}`,
+        },
+      })
+      expect(blockedReview.status).toBe(409)
+      expect(blockedReview.body.error?.code).toBe('PERIOD_CLOSED')
+
+      const blockedTransfer = await api<{ error?: { code?: string } }>(page, '/api/transfers', {
+        method: 'POST',
+        body: {
+          fromAccountId: workspace.accounts[0]!.id,
+          toAccountId: workspace.accounts[1]!.id,
+          amount: 10_000,
+          occurredOn: workspace.today,
+          operationId: `e2e-p5-trf-${Date.now()}`,
+        },
+      })
+      expect(blockedTransfer.status).toBe(409)
+      expect(blockedTransfer.body.error?.code).toBe('PERIOD_CLOSED')
+    })
+
+    // 3. Partner views closed 7-step review and independently marks "Tandai sudah membaca".
+    await withPage({ width: 1440, height: 900, storageState: partnerStorage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="review-panel"]').waitFor({ timeout: 20_000 })
+      expect(await page.locator('[data-testid="review-saved-treatment"]').textContent()).toContain(
+        'Dana tersedia bulan depan',
+      )
+      await page.locator('[data-testid="review-acknowledge"]').click()
+      await waitForToast(page, 'Konfirmasi sudah membaca review disimpan')
+      await waitUntil(
+        async () => (await page.locator('[data-testid="review-ack-badge"]').count()) === 2,
+        'both partner read acknowledgements visible',
+      )
+    })
+
+    // 4. AC-22: Owner copies plan to next month from closed banner without duplicating balances/transfers,
+    //    reopens closed month with reason, and inspects per-entity audit trail.
+    await withPage({ width: 1440, height: 900, storageState: ownerStorage }, async (page) => {
+      await page.goto(`${BASE}/budget`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="budget-closed-banner"]').waitFor({ timeout: 20_000 })
+      const copyBtn = page.locator('[data-testid="budget-copy-next"]')
+      if (await copyBtn.isVisible()) {
+        await copyBtn.click()
+        await waitForToast(page, 'Saldo rekening berlanjut tanpa saldo awal ganda')
+      } else {
+        await page.locator('[data-testid="budget-open-next"]').click()
+      }
+
+      await waitUntil(async () => {
+        const res = await api<BudgetWorkspace>(page, `/api/budget?month=${nextMonth}`)
+        return res.body.period !== null
+      }, 'next month period opened')
+
+      const nextRes = await api<BudgetWorkspace>(page, `/api/budget?month=${nextMonth}`)
+      const nextCash = nextRes.body.accounts
+        .filter((account) => account.status === 'active')
+        .reduce((sum, account) => sum + account.cachedBalance, 0)
+      expect(nextCash).toBe(cashBeforeCopy)
+
+      // Go back to closed month and reopen with reason.
+      await page.locator('[data-testid="budget-prev-month"]').click()
+      await page.locator('[data-testid="budget-reopen"]').waitFor()
+      await page.locator('[data-testid="budget-reopen"]').click()
+      await page
+        .locator('[data-testid="reopen-period-reason"]')
+        .fill('Koreksi akhir siklus Phase 5')
+      await page.locator('[data-testid="reopen-period-confirm"]').click()
+      await waitForToast(page, 'Bulan dibuka ulang')
+
+      // Inspect per-entity audit modal for the period.
+      await page.locator('[data-testid="budget-period-audit"]').click()
+      await page.locator('[data-testid="entity-audit-modal"]').waitFor()
+      await waitUntil(
+        async () => (await page.locator('[data-testid="entity-audit-modal"] [data-testid="audit-row"]').count()) >= 2,
+        'period audit rows loaded',
+      )
+      const modalText = (await page.locator('[data-testid="entity-audit-modal"]').textContent()) ?? ''
+      expect(modalText).toContain('Buka ulang bulan')
+      expect(modalText).toContain('Tutup bulan')
+      expect(modalText).toContain('Koreksi akhir siklus Phase 5')
+      await page.locator('[data-testid="entity-audit-close"]').click()
+
+      // Revise Belanja Dapur after reopen and verify per-item audit modal.
+      await page
+        .locator(`[data-testid="budget-item-card"][data-item-id="${dapurItemId}"] [data-testid="budget-item-revise"]`)
+        .click()
+      await page.locator('[data-testid="revision-amount"]').fill('1600000')
+      await page.locator('[data-testid="revision-reason"]').fill('Penyesuaian akhir bulan')
+      await page.locator('[data-testid="revision-save"]').click()
+      await waitForToast(page, 'Revisi budget tersimpan')
+
+      await page
+        .locator(`[data-testid="budget-item-card"][data-item-id="${dapurItemId}"] [data-testid="budget-item-audit"]`)
+        .click()
+      await page.locator('[data-testid="entity-audit-modal"]').waitFor()
+      await waitUntil(
+        async () => (await page.locator('[data-testid="entity-audit-modal"] [data-testid="audit-row"]').count()) >= 1,
+        'item audit row loaded',
+      )
+      const itemAuditText = (await page.locator('[data-testid="entity-audit-modal"]').textContent()) ?? ''
+      expect(itemAuditText).toContain('Revisi budget')
+      expect(itemAuditText).toContain('Penyesuaian akhir bulan')
+      await page.locator('[data-testid="entity-audit-close"]').click()
+
+      // Inspect full Audit tab on /riwayat on desktop & 390px mobile.
+      await page.goto(`${BASE}/riwayat?tab=audit`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="audit-panel"]').waitFor({ timeout: 20_000 })
+      await page.locator('[data-testid="audit-entity-type"]').selectOption('budget_period')
+      await page.locator('[data-testid="audit-search"]').fill('Koreksi akhir siklus Phase 5')
+      await waitUntil(
+        async () => (await page.locator('[data-testid="audit-rows"] [data-testid="audit-row"]').count()) >= 1,
+        'filtered audit row shown',
+      )
+      const auditApi = await api<AuditResponse>(
+        page,
+        `/api/audit?entityType=budget_item&entityId=${encodeURIComponent(dapurItemId)}`,
+      )
+      expect(auditApi.status).toBe(200)
+      expect(auditApi.body.total).toBeGreaterThanOrEqual(1)
+    })
+
+    await withPage(
+      {
+        width: 390,
+        height: 844,
+        isMobile: true,
+        hasTouch: true,
+        storageState: ownerStorage,
+      },
+      async (page) => {
+        await page.goto(`${BASE}/riwayat?tab=audit`, { waitUntil: 'networkidle' })
+        await page.locator('[data-testid="audit-panel"]').waitFor({ timeout: 20_000 })
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        )
+        expect(overflow).toBeLessThanOrEqual(0)
+        await page.screenshot({
+          path: path.join(screenshotsDir, 'phase5-audit-390.png'),
           fullPage: true,
         })
       },

@@ -32,6 +32,7 @@ import { dateInTimeZone } from '../../shared/calendar'
 import { formatRupiah } from '../../shared/format'
 import { isEventKind, isPeriodStatus } from '../../domain/types'
 import {
+  acknowledgeReviewInputSchema,
   budgetItemCreateSchema,
   budgetItemDeleteSchema,
   budgetItemRevisionSchema,
@@ -39,6 +40,7 @@ import {
   budgetPeriodCreateSchema,
   closePeriodInputSchema,
   fundingCreateSchema,
+  remainingTreatmentSchema,
   reopenPeriodInputSchema,
   saveReviewInputSchema,
   type BudgetAccountView,
@@ -55,8 +57,10 @@ import {
   type FundingCreateResult,
   type FundingRecordView,
   type MonthlyReviewView,
+  type RemainingFundsTreatment,
   type SummaryReportView,
 } from '../../shared/phase3'
+import type { ReviewAcknowledgeResult } from '../../shared/phase5'
 import { createDb, type Db } from '../db/client'
 import {
   getAccount,
@@ -160,29 +164,74 @@ function itemKindGuard(value: string): value is BudgetItemKind {
   return value === 'expense' || value === 'allowance' || value === 'goal_deposit'
 }
 
-function checklistFromJson(raw: string): Array<{ key: string; checked: boolean }> {
+interface ParsedReviewState {
+  checklist: Array<{ key: string; checked: boolean }>
+  remainingTreatment: RemainingFundsTreatment
+  flaggedAccountIds: string[]
+}
+
+function parseReviewState(raw: string): ParsedReviewState {
+  const defaultState: ParsedReviewState = {
+    checklist: [],
+    remainingTreatment: 'keep_in_account',
+    flaggedAccountIds: [],
+  }
   try {
     const parsed = JSON.parse(raw) as unknown
     if (Array.isArray(parsed)) {
-      return parsed
-        .filter(
-          (entry): entry is { key: string; checked: boolean } =>
-            Boolean(entry) &&
-            typeof entry === 'object' &&
-            typeof (entry as { key?: unknown }).key === 'string' &&
-            typeof (entry as { checked?: unknown }).checked === 'boolean',
-        )
-        .map((entry) => ({ key: entry.key, checked: entry.checked }))
+      return {
+        ...defaultState,
+        checklist: parsed
+          .filter(
+            (entry): entry is { key: string; checked: boolean } =>
+              Boolean(entry) &&
+              typeof entry === 'object' &&
+              typeof (entry as { key?: unknown }).key === 'string' &&
+              typeof (entry as { checked?: unknown }).checked === 'boolean',
+          )
+          .map((entry) => ({ key: entry.key, checked: entry.checked })),
+      }
     }
     if (parsed && typeof parsed === 'object') {
-      return Object.entries(parsed as Record<string, unknown>)
-        .filter(([, checked]) => typeof checked === 'boolean')
-        .map(([key, checked]) => ({ key, checked: checked as boolean }))
+      const record = parsed as Record<string, unknown>
+      if (Array.isArray(record.items)) {
+        const treatment = remainingTreatmentSchema.safeParse(record.remainingTreatment)
+        const flagged = Array.isArray(record.flaggedAccountIds)
+          ? record.flaggedAccountIds.filter((value): value is string => typeof value === 'string')
+          : []
+        return {
+          checklist: record.items
+            .filter(
+              (entry): entry is { key: string; checked: boolean } =>
+                Boolean(entry) &&
+                typeof entry === 'object' &&
+                typeof (entry as { key?: unknown }).key === 'string' &&
+                typeof (entry as { checked?: unknown }).checked === 'boolean',
+            )
+            .map((entry) => ({ key: entry.key, checked: entry.checked })),
+          remainingTreatment: treatment.success ? treatment.data : 'keep_in_account',
+          flaggedAccountIds: flagged,
+        }
+      }
+      return {
+        ...defaultState,
+        checklist: Object.entries(record)
+          .filter(([, checked]) => typeof checked === 'boolean')
+          .map(([key, checked]) => ({ key, checked: checked as boolean })),
+      }
     }
   } catch {
     // Legacy/default JSON resolves to an empty checklist.
   }
-  return []
+  return defaultState
+}
+
+function serializeReviewState(state: ParsedReviewState): string {
+  return JSON.stringify({
+    items: state.checklist,
+    remainingTreatment: state.remainingTreatment,
+    flaggedAccountIds: state.flaggedAccountIds,
+  })
 }
 
 function revisionInputs(
@@ -368,6 +417,8 @@ export async function getBudgetWorkspace(
   const emptyReview: MonthlyReviewView = {
     id: null,
     checklist: [],
+    remainingTreatment: 'keep_in_account',
+    flaggedAccountIds: [],
     note: null,
     revision: 0,
     completeness: null,
@@ -870,18 +921,22 @@ export async function getBudgetWorkspace(
     name: row.name,
     acknowledgedAt: row.acknowledged_at,
   }))
-  const review: MonthlyReviewView = reviewRow
-    ? {
-        id: reviewRow.id,
-        checklist: checklistFromJson(reviewRow.checklist_json),
-        note: reviewRow.note,
-        revision: reviewRow.revision,
-        completeness: reviewRow.completeness,
-        updatedAt: reviewRow.updated_at,
-        updatedBy: memberNameById.get(reviewRow.created_by) ?? 'Anggota',
-        acknowledgements,
-      }
-    : { ...emptyReview, acknowledgements }
+  const parsedReview = reviewRow ? parseReviewState(reviewRow.checklist_json) : null
+  const review: MonthlyReviewView =
+    reviewRow && parsedReview
+      ? {
+          id: reviewRow.id,
+          checklist: parsedReview.checklist,
+          remainingTreatment: parsedReview.remainingTreatment,
+          flaggedAccountIds: parsedReview.flaggedAccountIds,
+          note: reviewRow.note,
+          revision: reviewRow.revision,
+          completeness: reviewRow.completeness,
+          updatedAt: reviewRow.updated_at,
+          updatedBy: memberNameById.get(reviewRow.created_by) ?? 'Anggota',
+          acknowledgements,
+        }
+      : { ...emptyReview, acknowledgements }
 
   return {
     household: {
@@ -2464,6 +2519,10 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
 
   const period = await getBudgetPeriod(drizzleDb, householdId, input.periodId)
   if (!period) throw validationError('Budget period was not found in this household', { periodId: input.periodId })
+  assertPeriodOpen(expectEnum(isPeriodStatus, period.status, 'budget_periods.status'), {
+    periodId: period.id,
+    month: period.month,
+  })
 
   const existing = await db
     .prepare(
@@ -2478,13 +2537,23 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
       completeness: number | null
       revision: number
     }>()
-  const workspace = await getBudgetWorkspace(db, { householdId, month: period.month })
+  const workspace = await getBudgetWorkspace(db, {
+    householdId,
+    month: period.month,
+    nowMs: input.now ? Date.parse(input.now) : Date.now(),
+  })
   const completeness = workspace.totals.complete ? 1 : 0
   const reviewId = existing?.id ?? newId()
   const newRevision = existing ? existing.revision + 1 : 1
   const now = resolveNow(input.now)
-  const checklistJson = JSON.stringify(input.checklist)
-  const note = input.note ?? existing?.note ?? null
+  const existingState = existing ? parseReviewState(existing.checklist_json) : null
+  const nextState: ParsedReviewState = {
+    checklist: input.checklist,
+    remainingTreatment: input.remainingTreatment,
+    flaggedAccountIds: input.flaggedAccountIds,
+  }
+  const checklistJson = serializeReviewState(nextState)
+  const note = input.note !== undefined ? input.note : (existing?.note ?? null)
   const result: ReviewSaveResult = {
     periodId: period.id,
     reviewId,
@@ -2502,9 +2571,21 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
           `UPDATE monthly_reviews
            SET checklist_json = ?, note = ?, completeness = ?, updated_at = ?, revision = revision + 1
            WHERE id = ? AND household_id = ? AND revision = ?
+             AND EXISTS (SELECT 1 FROM budget_periods WHERE id = ? AND household_id = ? AND status <> 'closed')
              AND ${SYNC_GUARD_SQL}`,
         )
-        .bind(checklistJson, note, completeness, now, reviewId, householdId, existing.revision, ...guard),
+        .bind(
+          checklistJson,
+          note,
+          completeness,
+          now,
+          reviewId,
+          householdId,
+          existing.revision,
+          period.id,
+          householdId,
+          ...guard,
+        ),
     )
   } else {
     statements.push(
@@ -2514,6 +2595,7 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
              created_by, updated_at, revision)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1
            WHERE NOT EXISTS (SELECT 1 FROM monthly_reviews WHERE period_id = ? AND household_id = ?)
+             AND EXISTS (SELECT 1 FROM budget_periods WHERE id = ? AND household_id = ? AND status <> 'closed')
              AND ${SYNC_GUARD_SQL}`,
         )
         .bind(
@@ -2525,6 +2607,8 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
           completeness,
           actorUserId,
           now,
+          period.id,
+          householdId,
           period.id,
           householdId,
           ...guard,
@@ -2559,16 +2643,21 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
         householdId,
         actorUserId,
         reviewId,
-        existing
+        existing && existingState
           ? JSON.stringify({
               revision: existing.revision,
-              checklist: checklistFromJson(existing.checklist_json),
+              checklist: existingState.checklist,
+              remainingTreatment: existingState.remainingTreatment,
+              flaggedAccountIds: existingState.flaggedAccountIds,
               note: existing.note,
             })
           : null,
         JSON.stringify({
+          month: period.month,
           revision: newRevision,
           checklist: input.checklist,
+          remainingTreatment: input.remainingTreatment,
+          flaggedAccountIds: input.flaggedAccountIds,
           note,
           completeness,
           acknowledged: input.acknowledge === true,
@@ -2614,6 +2703,146 @@ export async function saveMonthlyReview(db: D1Database, rawInput: unknown): Prom
   return result
 }
 
+export async function acknowledgeMonthlyReview(
+  db: D1Database,
+  rawInput: unknown,
+): Promise<ReviewAcknowledgeResult> {
+  const input = parseInput(acknowledgeReviewInputSchema, rawInput, 'monthly review acknowledge')
+  const { householdId, actorUserId, operationId } = input
+  const drizzleDb: Db = createDb(db)
+  const replay = await replaySyncOperation<ReviewAcknowledgeResult>(drizzleDb, householdId, operationId)
+  if (replay) return replay
+
+  const period = await getBudgetPeriod(drizzleDb, householdId, input.periodId)
+  if (!period) throw validationError('Budget period was not found in this household', { periodId: input.periodId })
+
+  const existing = await db
+    .prepare(
+      `SELECT id, revision FROM monthly_reviews WHERE household_id = ? AND period_id = ? LIMIT 1`,
+    )
+    .bind(householdId, period.id)
+    .first<{ id: string; revision: number }>()
+  const now = resolveNow(input.now)
+  const reviewId = existing?.id ?? newId()
+  const reviewRevision = existing?.revision ?? 1
+  const result: ReviewAcknowledgeResult = {
+    periodId: period.id,
+    reviewId,
+    reviewRevision,
+    acknowledgedAt: now,
+    operationId,
+  }
+  const responseJson = serializeResult(result)
+  const guard = syncGuardParams(householdId, operationId)
+  const statements: D1PreparedStatement[] = []
+
+  if (!existing) {
+    const workspace = await getBudgetWorkspace(db, {
+      householdId,
+      month: period.month,
+      nowMs: input.now ? Date.parse(input.now) : Date.now(),
+    })
+    const completeness = workspace.totals.complete ? 1 : 0
+    const emptyJson = serializeReviewState({
+      checklist: [],
+      remainingTreatment: 'keep_in_account',
+      flaggedAccountIds: [],
+    })
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO monthly_reviews (id, household_id, period_id, checklist_json, note, completeness,
+             created_by, updated_at, revision)
+           SELECT ?, ?, ?, ?, NULL, ?, ?, ?, 1
+           WHERE NOT EXISTS (SELECT 1 FROM monthly_reviews WHERE period_id = ? AND household_id = ?)
+             AND ${SYNC_GUARD_SQL}`,
+        )
+        .bind(
+          reviewId,
+          householdId,
+          period.id,
+          emptyJson,
+          completeness,
+          actorUserId,
+          now,
+          period.id,
+          householdId,
+          ...guard,
+        ),
+    )
+  }
+
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO review_acknowledgements (period_id, user_id, review_revision, acknowledged_at)
+         SELECT ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM monthly_reviews WHERE id = ? AND household_id = ?)
+           AND ${SYNC_GUARD_SQL}
+         ON CONFLICT(period_id, user_id) DO UPDATE SET
+           review_revision = excluded.review_revision,
+           acknowledged_at = excluded.acknowledged_at`,
+      )
+      .bind(period.id, actorUserId, reviewRevision, now, reviewId, householdId, ...guard),
+    db
+      .prepare(
+        `INSERT INTO audit_events (id, household_id, actor_user_id, action, entity_type, entity_id,
+           before_json, after_json, created_at, operation_id)
+         SELECT ?, ?, ?, 'monthly_review.acknowledge', 'monthly_review', ?, NULL, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM monthly_reviews WHERE id = ? AND household_id = ?)
+           AND ${SYNC_GUARD_SQL}`,
+      )
+      .bind(
+        newId(),
+        householdId,
+        actorUserId,
+        reviewId,
+        JSON.stringify({
+          month: period.month,
+          periodId: period.id,
+          reviewRevision,
+          acknowledgedAt: now,
+        }),
+        now,
+        operationId,
+        reviewId,
+        householdId,
+        ...guard,
+      ),
+    db
+      .prepare(
+        `INSERT INTO sync_operations (household_id, operation_id, user_id, entity_type, entity_id,
+           result_revision, response_json, created_at)
+         SELECT ?, ?, ?, 'monthly_review', ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM monthly_reviews WHERE id = ? AND household_id = ?)
+           AND ${SYNC_GUARD_SQL}`,
+      )
+      .bind(
+        householdId,
+        operationId,
+        actorUserId,
+        reviewId,
+        reviewRevision,
+        responseJson,
+        now,
+        reviewId,
+        householdId,
+        ...guard,
+      ),
+  )
+
+  const results = await runBatch(db, statements)
+  const ackIndex = existing ? 0 : 1
+  if (changesAt(results, ackIndex) === 0) {
+    const stored = await replaySyncOperation<ReviewAcknowledgeResult>(drizzleDb, householdId, operationId)
+    if (stored) return stored
+    throw conflictError('Konfirmasi baca review tidak dapat disimpan karena review berubah', {
+      periodId: period.id,
+    })
+  }
+  return result
+}
+
 export async function closeBudgetPeriod(
   db: D1Database,
   rawInput: unknown,
@@ -2629,7 +2858,11 @@ export async function closeBudgetPeriod(
   if (period.status === 'closed') {
     throw conflictError('Budget period is already closed', { periodId: period.id, status: period.status })
   }
-  const workspace = await getBudgetWorkspace(db, { householdId, month: period.month })
+  const workspace = await getBudgetWorkspace(db, {
+    householdId,
+    month: period.month,
+    nowMs: input.now ? Date.parse(input.now) : Date.now(),
+  })
   const completeness = {
     complete: workspace.totals.complete,
     unreportedCount: workspace.totals.unreportedCount,
@@ -2684,10 +2917,12 @@ export async function closeBudgetPeriod(
         period.id,
         JSON.stringify({ status: period.status, revision: period.revision }),
         JSON.stringify({
+          month: period.month,
           status: 'closed',
           closeCompleteness,
           completeness,
           confirmIncomplete: input.confirmIncomplete === true,
+          reason: input.reason ?? null,
           revision: newRevision,
         }),
         now,
@@ -2796,7 +3031,13 @@ export async function reopenBudgetPeriod(
           closeCompleteness: period.closeCompleteness,
           revision: period.revision,
         }),
-        JSON.stringify({ status: 'active', reopenCount, revision: newRevision }),
+        JSON.stringify({
+          month: period.month,
+          status: 'active',
+          reopenCount,
+          reason: input.reason ?? null,
+          revision: newRevision,
+        }),
         now,
         operationId,
         period.id,

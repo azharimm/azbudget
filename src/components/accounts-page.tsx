@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import {
   ACCOUNT_TYPE_ICON,
@@ -39,6 +40,7 @@ type AccountsModal =
   | { kind: 'snapshot'; liability: LiabilityView }
   | { kind: 'pay'; liability: LiabilityView }
   | { kind: 'history'; asset?: AssetView; liability?: LiabilityView }
+  | { kind: 'audit'; entityType: string; entityId: string; title: string }
   | null
 
 interface ArchiveBlockedState {
@@ -416,6 +418,23 @@ export function AccountsPage() {
                             </button>
                           </>
                         ) : null}
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          style={SMALL_BTN_STYLE}
+                          data-testid={`account-audit-${account.id}`}
+                          onClick={() =>
+                            setModal({
+                              kind: 'audit',
+                              entityType: 'account',
+                              entityId: account.id,
+                              title: account.name,
+                            })
+                          }
+                        >
+                          <Icon name="history" size="sm" />
+                          Jejak
+                        </button>
                       </div>
                     </div>
                     <span className="num">{formatRupiah(account.cachedBalance)}</span>
@@ -486,6 +505,23 @@ export function AccountsPage() {
                         <Icon name="history" size="sm" />
                         Riwayat
                       </button>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={SMALL_BTN_STYLE}
+                        data-testid={`asset-audit-${asset.id}`}
+                        onClick={() =>
+                          setModal({
+                            kind: 'audit',
+                            entityType: 'asset',
+                            entityId: asset.id,
+                            title: asset.name,
+                          })
+                        }
+                      >
+                        <Icon name="history" size="sm" />
+                        Jejak
+                      </button>
                     </div>
                   </div>
                   <span className="num">{formatRupiah(asset.currentValue)}</span>
@@ -542,6 +578,23 @@ export function AccountsPage() {
                       >
                         <Icon name="history" size="sm" />
                         Riwayat
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={SMALL_BTN_STYLE}
+                        data-testid={`liability-audit-${liability.id}`}
+                        onClick={() =>
+                          setModal({
+                            kind: 'audit',
+                            entityType: 'liability',
+                            entityId: liability.id,
+                            title: liability.name,
+                          })
+                        }
+                      >
+                        <Icon name="history" size="sm" />
+                        Jejak
                       </button>
                     </div>
                   </div>
@@ -654,6 +707,15 @@ export function AccountsPage() {
         <ArchiveBlockedModal
           blocked={archiveBlocked}
           onClose={() => setArchiveBlocked(null)}
+        />
+      ) : null}
+
+      {modal?.kind === 'audit' ? (
+        <EntityAuditModal
+          entityType={modal.entityType}
+          entityId={modal.entityId}
+          title={modal.title}
+          onClose={() => setModal(null)}
         />
       ) : null}
     </div>

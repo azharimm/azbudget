@@ -8,6 +8,8 @@
  * closed-period guards, pocket review flags, and audit trails stay in one place.
  */
 import { conflictError, validationError } from '../../domain/errors'
+import { assertPeriodOpen, monthOfDate } from '../../domain/period'
+import { isPeriodStatus } from '../../domain/types'
 import { AppError } from '../../shared/errors'
 import {
   accountArchiveSchema,
@@ -22,13 +24,14 @@ import {
   type AccountReconcileResult,
 } from '../../shared/phase4'
 import { createDb, type Db } from '../db/client'
-import { getAccount, getSyncOperation } from '../db/queries'
+import { getAccount, getBudgetPeriodByMonth, getSyncOperation } from '../db/queries'
 import { recordDetailEvent } from './events'
 import { recordAccountAdjustment } from './event-edit'
 import {
   SYNC_GUARD_SQL,
   changesAt,
   conflictOrReplay,
+  expectEnum,
   newId,
   parseInput,
   replaySyncOperation,
@@ -516,6 +519,14 @@ export async function reconcileAccount(
 
   // 1. Equal balances: record the check only, no ledger event.
   if (difference === 0) {
+    const checkMonth = monthOfDate(occurredOn)
+    const checkPeriod = await getBudgetPeriodByMonth(drizzleDb, householdId, checkMonth)
+    if (checkPeriod) {
+      assertPeriodOpen(expectEnum(isPeriodStatus, checkPeriod.status, 'budget_periods.status'), {
+        periodId: checkPeriod.id,
+        month: checkMonth,
+      })
+    }
     const reconciliationId = newId()
     const nextRevision = account.revision + 1
     const result: AccountReconcileResult = {
@@ -542,6 +553,9 @@ export async function reconcileAccount(
            WHERE ${SYNC_GUARD_SQL}
              AND EXISTS (
                SELECT 1 FROM accounts WHERE id = ? AND household_id = ? AND status = 'active' AND revision = ?
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM budget_periods WHERE household_id = ? AND month = ? AND status = 'closed'
              )`,
         )
         .bind(
@@ -559,6 +573,8 @@ export async function reconcileAccount(
           accountId,
           householdId,
           account.revision,
+          householdId,
+          checkMonth,
         ),
       db
         .prepare(

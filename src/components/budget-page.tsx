@@ -1,7 +1,9 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { useLocale } from '@/components/providers/locale-provider'
+import { useSession } from '@/components/providers/session-provider'
 import { useToast } from '@/components/providers/toast-provider'
 import {
   FUNDING_SOURCE_LABEL,
@@ -27,15 +29,18 @@ import {
   type BudgetPeriodMutationResult,
   type BudgetWorkspace,
   type FundingCreateResult,
+  type RemainingFundsTreatment,
 } from '@/shared/phase3'
+import { REMAINING_TREATMENT_OPTIONS, type ReviewAcknowledgeResult } from '@/shared/phase5'
 
 const REVIEW_ITEMS: Array<{ key: string; title: string }> = [
   { key: 'categories', title: '1. Periksa pos detail & laporan ringkas' },
-  { key: 'balances', title: '2. Cocokkan saldo rekening yang relevan' },
+  { key: 'balances', title: '2. Cocokkan saldo rekening yang relevan; tandai yang belum diperiksa' },
   { key: 'goals', title: '3. Periksa setoran tujuan aktual' },
   { key: 'variance', title: '4. Lihat selisih terhadap rencana awal & budget berjalan' },
-  { key: 'remaining', title: '5. Tentukan sisa dana (tanpa saldo awal ganda)' },
-  { key: 'notes', title: '6. Catatan review & konfirmasi baca berdua' },
+  { key: 'remaining', title: '5. Pilih penggunaan sisa (tanpa saldo awal ganda)' },
+  { key: 'notes', title: '6. Simpan catatan review & konfirmasi baca berdua' },
+  { key: 'close_period', title: '7. Tutup periode untuk mencegah perubahan tidak sengaja' },
 ]
 
 type BudgetModal =
@@ -45,10 +50,12 @@ type BudgetModal =
   | { kind: 'delete'; item: BudgetItemView }
   | { kind: 'close' }
   | { kind: 'reopen' }
+  | { kind: 'audit'; entityType: string; entityId: string; title: string }
   | null
 
 export function BudgetPage() {
   const { t } = useLocale()
+  const { me } = useSession()
   const { show } = useToast()
   const [month, setMonth] = useState<string | null>(null)
   const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
@@ -59,6 +66,9 @@ export function BudgetPage() {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [reviewBusy, setReviewBusy] = useState(false)
+  const [ackBusy, setAckBusy] = useState(false)
+  const [remainingTreatment, setRemainingTreatment] = useState<RemainingFundsTreatment>('keep_in_account')
+  const [flaggedAccountIds, setFlaggedAccountIds] = useState<string[]>([])
 
   const refresh = useCallback(() => setTick((value) => value + 1), [])
 
@@ -69,6 +79,8 @@ export function BudgetPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        setRemainingTreatment(data.review.remainingTreatment ?? 'keep_in_account')
+        setFlaggedAccountIds(data.review.flaggedAccountIds ?? [])
         setError(null)
         setLoading(false)
       })
@@ -141,6 +153,59 @@ export function BudgetPage() {
     }
   }
 
+  async function copyToNextMonth() {
+    if (!workspace) return
+    const targetMonth = nextMonthOf(workspace.month)
+    setBusy(true)
+    try {
+      const result = await apiFetch<BudgetPeriodMutationResult>('/api/budget/periods', {
+        method: 'POST',
+        body: {
+          month: targetMonth,
+          copyFromMonth: workspace.month,
+          operationId: freshOperationId(),
+        },
+      })
+      show(
+        `Rencana ${formatMonthShort(workspace.month)} disalin ke ${formatMonthShort(result.month)}. Saldo rekening berlanjut tanpa saldo awal ganda.`,
+        'copy',
+      )
+      setLoading(true)
+      setMonth(result.month)
+      refresh()
+    } catch (err) {
+      show(errorMessage(err), 'alert-circle')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function toggleFlaggedAccount(accountId: string) {
+    setFlaggedAccountIds((prev) =>
+      prev.includes(accountId) ? prev.filter((id) => id !== accountId) : [...prev, accountId],
+    )
+  }
+
+  async function handleAcknowledgeReview() {
+    if (!workspace?.period) return
+    setAckBusy(true)
+    try {
+      await apiFetch<ReviewAcknowledgeResult>('/api/budget/review/acknowledge', {
+        method: 'POST',
+        body: {
+          periodId: workspace.period.id,
+          operationId: freshOperationId(),
+        },
+      })
+      show('Konfirmasi sudah membaca review disimpan', 'check')
+      refresh()
+    } catch (err) {
+      show(errorMessage(err), 'alert-circle')
+    } finally {
+      setAckBusy(false)
+    }
+  }
+
   async function handleSaveReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!workspace?.period) return
@@ -157,6 +222,8 @@ export function BudgetPage() {
         body: {
           periodId: workspace.period.id,
           checklist,
+          remainingTreatment,
+          flaggedAccountIds,
           note: noteRaw || null,
           acknowledge: true,
           operationId: freshOperationId(),
@@ -232,7 +299,13 @@ export function BudgetPage() {
   const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
   const pocketAccounts = activeAccounts.filter((account) => account.type === 'pocket')
   const prevMonth = prevMonthOf(currentMonth)
+  const nextMonth = nextMonthOf(currentMonth)
   const previousPeriod = workspace.periods.find((entry) => entry.month === prevMonth)
+  const nextPeriod = workspace.periods.find((entry) => entry.month === nextMonth)
+  const currentUserAck = workspace.review.acknowledgements.some(
+    (ack) => ack.userId === me?.user.id,
+  )
+  const totalRealization = consumptionItems.reduce((sum, item) => sum + (item.realization ?? 0), 0)
   const currentBudgetTotal = consumptionItems.reduce((sum, item) => sum + item.currentBudget, 0)
   const initialBudgetTotal = consumptionItems.reduce((sum, item) => sum + item.plannedAmount, 0)
   const flaggedNames = (ids: string[]) =>
@@ -344,6 +417,24 @@ export function BudgetPage() {
               {t('Reopen month (online)', 'Buka ulang bulan (online)')}
             </button>
           ) : null}
+          {period ? (
+            <button
+              type="button"
+              className="btn ghost"
+              data-testid="budget-period-audit"
+              onClick={() =>
+                setModal({
+                  kind: 'audit',
+                  entityType: 'budget_period',
+                  entityId: period.id,
+                  title: `Periode ${formatMonthLabel(currentMonth)}`,
+                })
+              }
+            >
+              <Icon name="history" />
+              Jejak periode
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -407,7 +498,10 @@ export function BudgetPage() {
           <div>
             <b>
               {formatMonthLabel(currentMonth)} ditutup (
-              {period.closeCompleteness === 'incomplete' ? 'data belum lengkap' : 'data lengkap'})
+              {period.closeCompleteness === 'incomplete'
+                ? 'Ditutup dengan data belum lengkap'
+                : 'Ditutup dengan data lengkap'}
+              )
             </b>
             <p className="muted" style={{ fontSize: 13 }}>
               {workspace.totals.unreportedCount > 0
@@ -416,6 +510,30 @@ export function BudgetPage() {
               Catatan terlindungi dari edit kecuali dibuka ulang saat online. Saldo rekening berlanjut tanpa
               saldo awal ganda.
             </p>
+          </div>
+          <div className="acts">
+            {nextPeriod ? (
+              <button
+                type="button"
+                className="btn primary"
+                data-testid="budget-open-next"
+                onClick={() => changeMonth(nextMonth)}
+              >
+                <Icon name="calendar" />
+                Buka {formatMonthShort(nextMonth)}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={busy}
+                data-testid="budget-copy-next"
+                onClick={() => void copyToNextMonth()}
+              >
+                <Icon name="copy" />
+                Salin rencana ke {formatMonthShort(nextMonth)}
+              </button>
+            )}
           </div>
         </div>
       ) : null}
@@ -572,6 +690,14 @@ export function BudgetPage() {
                 onRevise={() => setModal({ kind: 'revision', item })}
                 onFund={() => setModal({ kind: 'funding', itemId: item.id })}
                 onDelete={() => setModal({ kind: 'delete', item })}
+                onAudit={() =>
+                  setModal({
+                    kind: 'audit',
+                    entityType: 'budget_item',
+                    entityId: item.id,
+                    title: item.name,
+                  })
+                }
               />
             ))}
           </section>
@@ -589,6 +715,14 @@ export function BudgetPage() {
                   onEdit={() => setModal({ kind: 'item', item })}
                   onRevise={() => setModal({ kind: 'revision', item })}
                   onDelete={() => setModal({ kind: 'delete', item })}
+                  onAudit={() =>
+                    setModal({
+                      kind: 'audit',
+                      entityType: 'budget_item',
+                      entityId: item.id,
+                      title: item.name,
+                    })
+                  }
                 />
               ))}
             </section>
@@ -598,17 +732,16 @@ export function BudgetPage() {
             <section className="card pad stack" data-testid="review-panel" style={{ marginBottom: 'var(--s5)' }}>
               <div className="sec-head">
                 <div>
-                  <h2>Review & tutup bulan — {formatMonthLabel(currentMonth)}</h2>
+                  <h2>Review 7 langkah &amp; tutup bulan — {formatMonthLabel(currentMonth)}</h2>
                   <small className="muted">
-                    Dianjurkan ditinjau berdua tanpa saling mengunci; tanpa skor pasangan.
+                    Dianjurkan ditinjau berdua tanpa saling mengunci; tanpa skor atau perbandingan kontribusi
+                    pasangan.
                   </small>
                 </div>
-                <span className={workspace.totals.complete ? 'badge ok' : 'badge warn'}>
+                <span className={workspace.totals.complete && workspace.accountsUncheckedCount === 0 ? 'badge ok' : 'badge warn'}>
                   {workspace.totals.unreportedCount} belum dilaporkan · {workspace.totals.staleCount} perlu
-                  diperbarui · {workspace.totals.needsReviewCount} perlu ditinjau
-                  {workspace.accountsUncheckedCount > 0
-                    ? ` · ${workspace.accountsUncheckedCount} rekening belum dicek`
-                    : ''}
+                  diperbarui · {workspace.totals.needsReviewCount} perlu ditinjau ·{' '}
+                  {workspace.accountsUncheckedCount} rekening belum dicek
                 </span>
               </div>
 
@@ -618,12 +751,33 @@ export function BudgetPage() {
                     {REVIEW_ITEMS.map((entry) => {
                       const saved = workspace.review.checklist.find((item) => item.key === entry.key)
                       return (
-                        <label className="chkitem" key={entry.key}>
-                          <input type="checkbox" checked={saved?.checked ?? false} readOnly disabled />
-                          <div>
-                            <b>{entry.title}</b>
-                          </div>
-                        </label>
+                        <div className="chkitem" key={entry.key} style={{ display: 'grid', gap: 6 }}>
+                          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                            <input type="checkbox" checked={saved?.checked ?? false} readOnly disabled />
+                            <div>
+                              <b>{entry.title}</b>
+                            </div>
+                          </label>
+                          {entry.key === 'balances' && workspace.review.flaggedAccountIds.length > 0 ? (
+                            <small className="muted" style={{ paddingLeft: 30 }}>
+                              Ditandai belum diperiksa:{' '}
+                              {activeAccounts
+                                .filter((account) => workspace.review.flaggedAccountIds.includes(account.id))
+                                .map((account) => account.name)
+                                .join(', ')}
+                            </small>
+                          ) : null}
+                          {entry.key === 'remaining' ? (
+                            <small className="muted" style={{ paddingLeft: 30 }} data-testid="review-saved-treatment">
+                              Pilihan perlakuan sisa dana:{' '}
+                              <b>
+                                {REMAINING_TREATMENT_OPTIONS.find(
+                                  (option) => option.value === workspace.review.remainingTreatment,
+                                )?.label ?? 'Tetap di rekening'}
+                              </b>
+                            </small>
+                          ) : null}
+                        </div>
                       )
                     })}
                   </div>
@@ -634,16 +788,35 @@ export function BudgetPage() {
                     </div>
                   ) : null}
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                    {workspace.review.acknowledgements.length > 0 ? (
-                      workspace.review.acknowledgements.map((ack) => (
-                        <span className="badge ok" key={ack.userId}>
-                          <Icon name="check" size="sm" />
-                          {ack.name}: sudah baca {formatDateShort(ack.acknowledgedAt.slice(0, 10))}
+                    {workspace.review.acknowledgements.map((ack) => (
+                      <span className="badge ok" key={ack.userId} data-testid="review-ack-badge">
+                        <Icon name="check" size="sm" />
+                        {ack.name}: sudah baca {formatDateShort(ack.acknowledgedAt.slice(0, 10))}
+                      </span>
+                    ))}
+                    {workspace.members
+                      .filter(
+                        (member) =>
+                          !workspace.review.acknowledgements.some((ack) => ack.userId === member.userId),
+                      )
+                      .map((member) => (
+                        <span className="badge" key={member.userId}>
+                          <Icon name="clock" size="sm" />
+                          {member.name}: belum menandai baca (tidak memblokir)
                         </span>
-                      ))
-                    ) : (
-                      <span className="badge">Belum ada konfirmasi baca</span>
-                    )}
+                      ))}
+                    {!currentUserAck ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={ackBusy}
+                        data-testid="review-acknowledge"
+                        onClick={() => void handleAcknowledgeReview()}
+                      >
+                        <Icon name="check" size="sm" />
+                        {ackBusy ? 'Menyimpan...' : 'Tandai sudah membaca'}
+                      </button>
+                    ) : null}
                   </div>
                 </>
               ) : (
@@ -657,34 +830,81 @@ export function BudgetPage() {
                           workspace.review.checklist.find((entry) => entry.key === 'categories')?.checked ?? false
                         }
                       />
-                      <div>
+                      <div style={{ flex: 1 }}>
                         <b>{REVIEW_ITEMS[0]!.title}</b>
                         <small className="muted" style={{ display: 'block' }}>
-                          {workspace.totals.unreportedCount === 0
-                            ? 'Semua pos sudah memiliki realisasi atau laporan.'
-                            : `${workspace.totals.unreportedCount} pos belum dilaporkan${
-                                unreportedNames ? `: ${unreportedNames}` : ''
-                              }.`}
+                          {workspace.totals.unreportedCount === 0 &&
+                          workspace.totals.staleCount === 0 &&
+                          workspace.totals.needsReviewCount === 0
+                            ? 'Semua pos detail dan ringkas sudah memiliki realisasi terkini.'
+                            : [
+                                workspace.totals.unreportedCount > 0
+                                  ? `${workspace.totals.unreportedCount} pos belum dilaporkan (${unreportedNames})`
+                                  : null,
+                                workspace.totals.staleCount > 0
+                                  ? `${workspace.totals.staleCount} perlu diperbarui (${staleNames})`
+                                  : null,
+                                workspace.totals.needsReviewCount > 0
+                                  ? `${workspace.totals.needsReviewCount} perlu ditinjau (${reviewNames})`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                         </small>
+                        <div style={{ marginTop: 6 }}>
+                          <Link className="btn ghost" style={{ minHeight: 32, padding: '0 10px' }} to="/catat">
+                            Buka Catat &amp; Pembaruan
+                          </Link>
+                        </div>
                       </div>
                     </label>
-                    <label className="chkitem">
-                      <input
-                        type="checkbox"
-                        name="chk-balances"
-                        defaultChecked={
-                          workspace.review.checklist.find((entry) => entry.key === 'balances')?.checked ?? false
-                        }
-                      />
-                      <div>
-                        <b>{REVIEW_ITEMS[1]!.title}</b>
-                        <small className="muted" style={{ display: 'block' }}>
-                          {workspace.accountsUncheckedCount === 0
-                            ? 'Semua rekening aktif sudah tercatat pemeriksaannya.'
-                            : `${workspace.accountsUncheckedCount} rekening belum dicek.`}
-                        </small>
-                      </div>
-                    </label>
+
+                    <div className="chkitem" style={{ display: 'grid', gap: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                        <input
+                          type="checkbox"
+                          name="chk-balances"
+                          defaultChecked={
+                            workspace.review.checklist.find((entry) => entry.key === 'balances')?.checked ?? false
+                          }
+                        />
+                        <div>
+                          <b>{REVIEW_ITEMS[1]!.title}</b>
+                          <small className="muted" style={{ display: 'block' }}>
+                            {workspace.accountsUncheckedCount === 0
+                              ? 'Semua rekening aktif sudah tercatat pemeriksaannya.'
+                              : `${workspace.accountsUncheckedCount} rekening belum pernah diperiksa.`}
+                          </small>
+                        </div>
+                      </label>
+                      {activeAccounts.length > 0 ? (
+                        <div className="pills" style={{ paddingLeft: 30 }} data-testid="review-account-flags">
+                          {activeAccounts.map((account) => {
+                            const flagged =
+                              flaggedAccountIds.includes(account.id) || account.lastCheckedAt === null
+                            return (
+                              <button
+                                key={account.id}
+                                type="button"
+                                className={`pill${flagged ? ' active' : ''}`}
+                                data-testid={`review-flag-account-${account.id}`}
+                                onClick={() => toggleFlaggedAccount(account.id)}
+                              >
+                                <Icon name={flagged ? 'alert-circle' : 'check'} size="sm" />
+                                {account.name} ·{' '}
+                                {account.lastCheckedAt
+                                  ? `Cek ${formatDateShort(account.lastCheckedAt)}`
+                                  : 'Belum dicek'}
+                              </button>
+                            )
+                          })}
+                          <Link className="btn ghost" style={{ minHeight: 36, padding: '0 12px' }} to="/rekening">
+                            Cocokkan di Rekening
+                          </Link>
+                        </div>
+                      ) : null}
+                    </div>
+
                     <label className="chkitem">
                       <input
                         type="checkbox"
@@ -693,7 +913,7 @@ export function BudgetPage() {
                           workspace.review.checklist.find((entry) => entry.key === 'goals')?.checked ?? false
                         }
                       />
-                      <div>
+                      <div style={{ flex: 1 }}>
                         <b>{REVIEW_ITEMS[2]!.title}</b>
                         <small className="muted" style={{ display: 'block' }}>
                           {workspace.goals.length === 0
@@ -702,8 +922,14 @@ export function BudgetPage() {
                                 .map((goal) => `${goal.name} teralokasi ${formatRupiah(goal.allocatedAmount)}`)
                                 .join(' · ')}
                         </small>
+                        <div style={{ marginTop: 6 }}>
+                          <Link className="btn ghost" style={{ minHeight: 32, padding: '0 10px' }} to="/tujuan">
+                            Buka Tujuan
+                          </Link>
+                        </div>
                       </div>
                     </label>
+
                     <label className="chkitem">
                       <input
                         type="checkbox"
@@ -712,29 +938,70 @@ export function BudgetPage() {
                           workspace.review.checklist.find((entry) => entry.key === 'variance')?.checked ?? false
                         }
                       />
-                      <div>
+                      <div style={{ flex: 1 }}>
                         <b>{REVIEW_ITEMS[3]!.title}</b>
                         <small className="muted" style={{ display: 'block' }}>
-                          {workspace.warnings.length === 0
-                            ? 'Tidak ada peringatan selisih saat ini.'
-                            : workspace.warnings.map((warning) => warning.message).join(' · ')}
+                          Rencana awal {formatRupiah(initialBudgetTotal)} · Budget berjalan{' '}
+                          {formatRupiah(currentBudgetTotal)} · Realisasi konsumsi{' '}
+                          {formatRupiah(totalRealization)} · Selisih vs awal{' '}
+                          {formatRupiahSigned(initialBudgetTotal - totalRealization)} · Selisih vs berjalan{' '}
+                          {formatRupiahSigned(currentBudgetTotal - totalRealization)}
                         </small>
+                        {workspace.warnings.length > 0 ? (
+                          <small className="neg" style={{ display: 'block', marginTop: 4 }}>
+                            {workspace.warnings.map((warning) => warning.message).join(' · ')}
+                          </small>
+                        ) : null}
                       </div>
                     </label>
+
                     <div className="chkitem" style={{ display: 'grid', gap: 8 }}>
-                      <b>{REVIEW_ITEMS[4]!.title}</b>
-                      <div className="pills">
-                        <span className="pill active">Tetap di rekening</span>
-                        <span className="pill">Alokasi ke tujuan</span>
-                        <span className="pill">Dana tersedia bulan depan</span>
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                        <input
+                          type="checkbox"
+                          name="chk-remaining"
+                          defaultChecked={
+                            workspace.review.checklist.find((entry) => entry.key === 'remaining')?.checked ?? false
+                          }
+                        />
+                        <div>
+                          <b>{REVIEW_ITEMS[4]!.title}</b>
+                        </div>
+                      </label>
+                      <div className="pills" style={{ paddingLeft: 30 }} data-testid="review-remaining-options">
+                        {REMAINING_TREATMENT_OPTIONS.map((option) => (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className="pill"
+                            aria-pressed={remainingTreatment === option.value}
+                            data-testid={`review-treatment-${option.value}`}
+                            onClick={() => setRemainingTreatment(option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
                       </div>
-                      <small className="muted">
-                        Saldo rekening tetap berlanjut; menutup bulan tidak menganggap sisa budget sebagai uang
-                        baru.
+                      <small className="muted" style={{ paddingLeft: 30 }}>
+                        {REMAINING_TREATMENT_OPTIONS.find((option) => option.value === remainingTreatment)
+                          ?.description ?? ''}{' '}
+                        Saldo rekening berlanjut alami tanpa saldo awal ganda atau transfer palsu.
                       </small>
                     </div>
+
                     <div className="chkitem" style={{ display: 'grid', gap: 8 }}>
-                      <b>{REVIEW_ITEMS[5]!.title}</b>
+                      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                        <input
+                          type="checkbox"
+                          name="chk-notes"
+                          defaultChecked={
+                            workspace.review.checklist.find((entry) => entry.key === 'notes')?.checked ?? false
+                          }
+                        />
+                        <div>
+                          <b>{REVIEW_ITEMS[5]!.title}</b>
+                        </div>
+                      </label>
                       <textarea
                         className="input"
                         name="note"
@@ -743,9 +1010,9 @@ export function BudgetPage() {
                         defaultValue={workspace.review.note ?? ''}
                         placeholder="Catatan review bulan ini (opsional)"
                       />
-                      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                         {workspace.review.acknowledgements.map((ack) => (
-                          <span className="badge ok" key={ack.userId}>
+                          <span className="badge ok" key={ack.userId} data-testid="review-ack-badge">
                             <Icon name="check" size="sm" />
                             {ack.name}: sudah baca {formatDateShort(ack.acknowledgedAt.slice(0, 10))}
                           </span>
@@ -761,8 +1028,39 @@ export function BudgetPage() {
                               {member.name}: menunggu baca (tidak memblokir)
                             </span>
                           ))}
+                        {!currentUserAck ? (
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            style={{ minHeight: 32, padding: '0 10px' }}
+                            disabled={ackBusy}
+                            data-testid="review-acknowledge"
+                            onClick={() => void handleAcknowledgeReview()}
+                          >
+                            <Icon name="check" size="sm" />
+                            {ackBusy ? 'Menyimpan...' : 'Tandai sudah membaca'}
+                          </button>
+                        ) : null}
                       </div>
                     </div>
+
+                    <label className="chkitem">
+                      <input
+                        type="checkbox"
+                        name="chk-close_period"
+                        defaultChecked={
+                          workspace.review.checklist.find((entry) => entry.key === 'close_period')?.checked ?? false
+                        }
+                      />
+                      <div>
+                        <b>{REVIEW_ITEMS[6]!.title}</b>
+                        <small className="muted" style={{ display: 'block' }}>
+                          {workspace.totals.complete
+                            ? 'Semua pos lengkap; siap ditutup.'
+                            : `${workspace.totals.unreportedCount} pos belum dilaporkan · butuh konfirmasi eksplisit bila ditutup sekarang.`}
+                        </small>
+                      </div>
+                    </label>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                     <button type="button" className="btn" onClick={() => setReviewOpen(false)}>
@@ -850,6 +1148,15 @@ export function BudgetPage() {
           onSaved={() => handleSaved('Bulan dibuka ulang')}
         />
       ) : null}
+
+      {modal?.kind === 'audit' ? (
+        <EntityAuditModal
+          entityType={modal.entityType}
+          entityId={modal.entityId}
+          title={modal.title}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
     </div>
   )
 }
@@ -865,6 +1172,7 @@ function ItemCard({
   onRevise,
   onFund,
   onDelete,
+  onAudit,
 }: {
   item: BudgetItemView
   closed: boolean
@@ -872,6 +1180,7 @@ function ItemCard({
   onRevise: () => void
   onFund: () => void
   onDelete: () => void
+  onAudit: () => void
 }) {
   const modeText = itemModeLabel(item.mode, item.kind)
   const percent =
@@ -1076,6 +1385,15 @@ function ItemCard({
             <Icon name="history" />
             Riwayat
           </a>
+          <button
+            type="button"
+            className="btn ghost"
+            data-testid="budget-item-audit"
+            onClick={onAudit}
+          >
+            <Icon name="history" />
+            Jejak
+          </button>
         </div>
       </div>
       {item.revisions.length > 0 ? (
@@ -1167,12 +1485,14 @@ function GoalCard({
   onEdit,
   onRevise,
   onDelete,
+  onAudit,
 }: {
   item: BudgetItemView
   closed: boolean
   onEdit: () => void
   onRevise: () => void
   onDelete: () => void
+  onAudit: () => void
 }) {
   return (
     <article className="bcard" data-testid="budget-goal-card" data-item-id={item.id}>
@@ -1236,6 +1556,15 @@ function GoalCard({
               </button>
             </>
           ) : null}
+          <button
+            type="button"
+            className="btn ghost"
+            data-testid="budget-item-audit"
+            onClick={onAudit}
+          >
+            <Icon name="history" />
+            Jejak
+          </button>
         </div>
       </div>
     </article>
@@ -2017,6 +2346,7 @@ function ClosePeriodModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [operationId, setOperationId] = useState(() => freshOperationId())
@@ -2028,7 +2358,7 @@ function ClosePeriodModal({
     try {
       await apiFetch<BudgetPeriodMutationResult>(`/api/budget/periods/${periodId}/close`, {
         method: 'POST',
-        body: { confirmIncomplete: !complete, operationId },
+        body: { confirmIncomplete: !complete, reason: reason.trim() || null, operationId },
       })
       onSaved()
     } catch (err) {
@@ -2086,6 +2416,21 @@ function ClosePeriodModal({
           <div>Semua pos sudah memiliki realisasi atau laporan yang terkini.</div>
         </div>
       )}
+      <div className="field">
+        <label htmlFor="close-period-reason">Catatan penutupan (opsional)</label>
+        <input
+          id="close-period-reason"
+          className="input"
+          value={reason}
+          maxLength={500}
+          data-testid="close-period-reason"
+          placeholder="Contoh: Ditutup setelah review akhir bulan"
+          onChange={(event) => {
+            setReason(event.target.value)
+            setOperationId(freshOperationId())
+          }}
+        />
+      </div>
       {error ? (
         <div className="banner danger" role="alert" data-testid="close-period-error">
           <Icon name="alert-circle" />
@@ -2107,21 +2452,27 @@ function ReopenPeriodModal({
   onClose: () => void
   onSaved: () => void
 }) {
+  const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [operationId] = useState(() => freshOperationId())
+  const [operationId, setOperationId] = useState(() => freshOperationId())
 
   async function confirm() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError('Membuka ulang bulan memerlukan koneksi online.')
+      return
+    }
     setError(null)
     setBusy(true)
     try {
       await apiFetch<BudgetPeriodMutationResult>(`/api/budget/periods/${periodId}/reopen`, {
         method: 'POST',
-        body: { operationId },
+        body: { reason: reason.trim() || null, operationId },
       })
       onSaved()
     } catch (err) {
       setError(errorMessage(err))
+      setOperationId(freshOperationId())
     } finally {
       setBusy(false)
     }
@@ -2151,9 +2502,24 @@ function ReopenPeriodModal({
       }
     >
       <p className="muted" style={{ fontSize: 14 }}>
-        Membuka ulang bulan akan mengaktifkan kembali edit transaksi, laporan, dan pos pada periode ini.
-        Tindakan ini tercatat di jejak audit.
+        Membuka ulang bulan (online saja) akan mengaktifkan kembali edit transaksi, laporan, dan pos pada
+        periode ini. Tindakan ini tercatat di jejak audit.
       </p>
+      <div className="field">
+        <label htmlFor="reopen-period-reason">Alasan buka ulang (opsional)</label>
+        <input
+          id="reopen-period-reason"
+          className="input"
+          value={reason}
+          maxLength={500}
+          data-testid="reopen-period-reason"
+          placeholder="Contoh: Koreksi struk belanja yang terlambat masuk"
+          onChange={(event) => {
+            setReason(event.target.value)
+            setOperationId(freshOperationId())
+          }}
+        />
+      </div>
       {error ? (
         <div className="banner danger" role="alert" data-testid="reopen-period-error">
           <Icon name="alert-circle" />

@@ -150,7 +150,8 @@ export async function createTransfer(db: D1Database, rawInput: TransferInput): P
          SELECT ?, ?, ?, 'transfer', ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 1, ?
          WHERE ${SYNC_GUARD_SQL}
            AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND household_id = ? AND status = 'active')
-           AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND household_id = ? AND status = 'active')`,
+           AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND household_id = ? AND status = 'active')
+           AND NOT EXISTS (SELECT 1 FROM budget_periods WHERE household_id = ? AND month = ? AND status = 'closed')`,
       )
       .bind(
         eventId,
@@ -169,6 +170,8 @@ export async function createTransfer(db: D1Database, rawInput: TransferInput): P
         householdId,
         input.toAccountId,
         householdId,
+        householdId,
+        month,
       ),
   )
 

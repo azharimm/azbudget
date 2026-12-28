@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { ACCOUNT_TYPE_LABEL } from '@/components/phase3-labels'
 import { useLocale } from '@/components/providers/locale-provider'
@@ -29,6 +30,7 @@ type GoalsModal =
       allocationId?: string
     }
   | { kind: 'complete'; goal: GoalView }
+  | { kind: 'audit'; goal: GoalView }
   | null
 
 const SMALL_BTN_STYLE: CSSProperties = { minHeight: 32, padding: '0 10px', fontSize: 12 }
@@ -440,6 +442,16 @@ export function GoalsPage() {
                         <Icon name="check" size="sm" />
                         Tandai selesai
                       </button>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        style={SMALL_BTN_STYLE}
+                        data-testid={`goal-audit-${goal.id}`}
+                        onClick={() => setModal({ kind: 'audit', goal })}
+                      >
+                        <Icon name="history" size="sm" />
+                        Jejak
+                      </button>
                     </div>
                   </div>
                 ) : (
@@ -449,6 +461,16 @@ export function GoalsPage() {
                       {formatRupiah(goal.allocatedAmount)} · Penarikan terpakai{' '}
                       {formatRupiah(goal.withdrawnAmount)}
                     </span>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      style={SMALL_BTN_STYLE}
+                      data-testid={`goal-audit-${goal.id}`}
+                      onClick={() => setModal({ kind: 'audit', goal })}
+                    >
+                      <Icon name="history" size="sm" />
+                      Jejak
+                    </button>
                   </div>
                 )}
               </article>
@@ -498,6 +520,15 @@ export function GoalsPage() {
             setModal(null)
             refresh()
           }}
+        />
+      ) : null}
+
+      {modal?.kind === 'audit' ? (
+        <EntityAuditModal
+          entityType="goal"
+          entityId={modal.goal.id}
+          title={modal.goal.name}
+          onClose={() => setModal(null)}
         />
       ) : null}
     </div>

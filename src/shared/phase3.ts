@@ -151,6 +151,13 @@ export type SummaryPreviewInput = z.input<typeof summaryPreviewInputSchema>
 // Monthly review, close, reopen
 // ---------------------------------------------------------------------------
 
+export const remainingTreatmentSchema = z.enum([
+  'keep_in_account',
+  'allocate_to_goal',
+  'carry_to_next_month',
+])
+export type RemainingFundsTreatment = z.infer<typeof remainingTreatmentSchema>
+
 export const saveReviewInputSchema = operationContextSchema.extend({
   periodId: uuidSchema,
   checklist: z
@@ -162,19 +169,28 @@ export const saveReviewInputSchema = operationContextSchema.extend({
     )
     .max(12)
     .default([]),
+  remainingTreatment: remainingTreatmentSchema.optional().default('keep_in_account'),
+  flaggedAccountIds: z.array(uuidSchema).max(50).optional().default([]),
   note: noteSchema.nullable().optional(),
   acknowledge: z.boolean().optional(),
 })
 export type SaveReviewInput = z.input<typeof saveReviewInputSchema>
 
+export const acknowledgeReviewInputSchema = operationContextSchema.extend({
+  periodId: uuidSchema,
+})
+export type AcknowledgeReviewInput = z.input<typeof acknowledgeReviewInputSchema>
+
 export const closePeriodInputSchema = operationContextSchema.extend({
   periodId: uuidSchema,
   confirmIncomplete: z.boolean().optional(),
+  reason: noteSchema.nullable().optional(),
 })
 export type ClosePeriodInput = z.input<typeof closePeriodInputSchema>
 
 export const reopenPeriodInputSchema = operationContextSchema.extend({
   periodId: uuidSchema,
+  reason: noteSchema.nullable().optional(),
 })
 export type ReopenPeriodInput = z.input<typeof reopenPeriodInputSchema>
 
@@ -337,6 +353,8 @@ export interface BudgetWarningView {
 export interface MonthlyReviewView {
   id: string | null
   checklist: Array<{ key: string; checked: boolean }>
+  remainingTreatment: RemainingFundsTreatment
+  flaggedAccountIds: string[]
   note: string | null
   revision: number
   completeness: number | null

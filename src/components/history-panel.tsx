@@ -1,5 +1,6 @@
 import { useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { AuditTrailPanel, EntityAuditModal } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
 import { Modal } from '@/components/ui/modal'
 import { useToast } from '@/components/providers/toast-provider'
@@ -21,19 +22,30 @@ import {
 type HistoryModal =
   | { kind: 'edit'; event: HistoryEventView }
   | { kind: 'delete'; event: HistoryEventView }
+  | { kind: 'audit'; event: HistoryEventView }
   | null
 
 export function RiwayatPage() {
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
-  const [initialItemId] = useState(() => new URLSearchParams(searchStr).get('item'))
+  const [initialParams] = useState(() => {
+    const params = new URLSearchParams(searchStr)
+    return {
+      itemId: params.get('item'),
+      tab: params.get('tab') === 'audit' ? ('audit' as const) : ('transactions' as const),
+      entityType: params.get('entityType'),
+      entityId: params.get('entityId'),
+    }
+  })
+  const [tab, setTab] = useState<'transactions' | 'audit'>(initialParams.tab)
+
   return (
     <div data-testid="riwayat-page">
       <div className="topbar">
         <div>
-          <h1>Riwayat transaksi</h1>
+          <h1>Riwayat &amp; Jejak Perubahan</h1>
           <p className="topbar-sub">
-            Semua pemasukan, pengeluaran, transfer, pengembalian, dan koreksi keluarga. Filter berdasarkan
-            periode, rekening, pos, pencatat, jenis, atau status.
+            Lihat seluruh transaksi keluarga dan telusuri siapa mengubah apa, kapan, nilai sebelum/sesudah,
+            serta alasannya.
           </p>
         </div>
         <div className="topbar-acts">
@@ -43,7 +55,38 @@ export function RiwayatPage() {
           </a>
         </div>
       </div>
-      <HistoryPanel title="Semua transaksi keluarga" initialItemId={initialItemId} />
+
+      <div className="pills" style={{ marginBottom: 'var(--s4)' }} data-testid="riwayat-tabs">
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={tab === 'transactions'}
+          data-testid="riwayat-tab-transactions"
+          onClick={() => setTab('transactions')}
+        >
+          <Icon name="receipt" size="sm" />
+          Transaksi keluarga
+        </button>
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={tab === 'audit'}
+          data-testid="riwayat-tab-audit"
+          onClick={() => setTab('audit')}
+        >
+          <Icon name="history" size="sm" />
+          Riwayat perubahan (Audit)
+        </button>
+      </div>
+
+      {tab === 'transactions' ? (
+        <HistoryPanel title="Semua transaksi keluarga" initialItemId={initialParams.itemId} />
+      ) : (
+        <AuditTrailPanel
+          initialEntityType={initialParams.entityType}
+          initialEntityId={initialParams.entityId}
+        />
+      )}
     </div>
   )
 }
@@ -297,6 +340,7 @@ export function HistoryPanel({
               event={event}
               onEdit={() => setModal({ kind: 'edit', event })}
               onDelete={() => setModal({ kind: 'delete', event })}
+              onAudit={() => setModal({ kind: 'audit', event })}
             />
           ))}
         </div>
@@ -319,6 +363,15 @@ export function HistoryPanel({
           onSaved={() => handleChanged('Transaksi dibatalkan dan saldo dikembalikan')}
         />
       ) : null}
+
+      {modal?.kind === 'audit' ? (
+        <EntityAuditModal
+          entityType="financial_event"
+          entityId={modal.event.id}
+          title={modal.event.description.trim() || EVENT_KIND_LABEL[modal.event.kind] || modal.event.kind}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
     </section>
   )
 }
@@ -336,10 +389,12 @@ function HistoryRow({
   event,
   onEdit,
   onDelete,
+  onAudit,
 }: {
   event: HistoryEventView
   onEdit: () => void
   onDelete: () => void
+  onAudit: () => void
 }) {
   const amount = eventDisplayAmount(event)
   const voided = event.status === 'void'
@@ -412,6 +467,16 @@ function HistoryRow({
             Hapus
           </button>
         ) : null}
+        <button
+          type="button"
+          className="btn ghost"
+          style={{ minHeight: 32, padding: '0 10px' }}
+          data-testid="history-audit"
+          onClick={onAudit}
+        >
+          <Icon name="history" size="sm" />
+          Jejak
+        </button>
       </div>
     </div>
   )

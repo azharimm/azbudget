@@ -39,6 +39,7 @@ import {
 } from './auth/oidc'
 import { clientIdentifier, enforceRateLimit, readRateLimitMax } from './rate-limit'
 import {
+  acknowledgeMonthlyReview,
   acceptInvitation,
   closeBudgetPeriod,
   completeOnboarding,
@@ -50,6 +51,7 @@ import {
   createTransfer,
   deleteBudgetItem,
   deleteFinancialEvent,
+  getAuditTrail,
   getBudgetWorkspace,
   getFinancialEventDetail,
   getHistory,
@@ -232,7 +234,7 @@ app.get('/api/health', (c) =>
   c.json({
     ok: true,
     service: 'AzBudget',
-    phase: 4,
+    phase: 5,
     time: new Date().toISOString(),
   }),
 )
@@ -713,6 +715,14 @@ app.post('/api/budget/review', requireAuth, async (c) => {
   return c.json(result)
 })
 
+app.post('/api/budget/review/acknowledge', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const body = await readJsonBody(c.req.raw)
+  const result = await acknowledgeMonthlyReview(c.env.DB, withOperationContext(c, membership, body))
+  return c.json(result)
+})
+
 app.post('/api/events', requireAuth, async (c) => {
   const auth = c.get('auth')
   const membership = requireMembership(auth)
@@ -798,6 +808,21 @@ app.get('/api/history', requireAuth, async (c) => {
     search: queryText(c.req.query('search')) ?? null,
     kind: queryText(c.req.query('kind')) ?? null,
     status: queryText(c.req.query('status')) ?? null,
+    limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
+  })
+  return c.json(result)
+})
+
+app.get('/api/audit', requireAuth, async (c) => {
+  const auth = c.get('auth')
+  const membership = requireMembership(auth)
+  const limitRaw = queryText(c.req.query('limit'))
+  const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined
+  const result = await getAuditTrail(c.env.DB, membership.household.id, {
+    entityType: queryText(c.req.query('entityType')) ?? null,
+    entityId: queryText(c.req.query('entityId')) ?? null,
+    actorUserId: queryText(c.req.query('actorUserId')) ?? null,
+    search: queryText(c.req.query('search')) ?? null,
     limit: limit !== undefined && Number.isFinite(limit) ? limit : undefined,
   })
   return c.json(result)
