@@ -86,7 +86,7 @@ export function SyncStatusChip({
   return (
     <span className="bdg g" data-testid={testId}>
       <Icon name="cloud" size="xs" />
-      {syncTimeText ? `Tersinkron · ${syncTimeText}` : 'Tersinkron'}
+      {syncTimeText ? `Sync · ${syncTimeText}` : 'Sync'}
     </span>
   )
 }
