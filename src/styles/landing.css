@@ -1,4 +1,5 @@
 /* AzBudget landing page styles, scoped under .lp to avoid colliding with app.css */
+:root[data-has-session="1"] .lp{display:none;}
 .lp{
   --alt:#F1ECE0;
   --stage:#1D4A3D;

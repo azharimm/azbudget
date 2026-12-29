@@ -4,15 +4,12 @@ import { useSync } from '@/components/providers/sync-provider'
 import { formatDateTime } from '@/lib/format-date'
 
 export function SyncStatusChip({
-  timezone = 'Asia/Jakarta',
   testId = 'sync-chip',
 }: {
   timezone?: string
   testId?: string
 }) {
-  const { isOnline, syncStatus, outbox, conflicts, lastSyncedAt, syncNow } = useSync()
-
-  const syncTimeText = lastSyncedAt ? formatDateTime(lastSyncedAt, timezone) : null
+  const { isOnline, syncStatus, outbox, conflicts, syncNow } = useSync()
 
   if (syncStatus === 'conflict') {
     return (
@@ -86,7 +83,7 @@ export function SyncStatusChip({
   return (
     <span className="bdg g" data-testid={testId}>
       <Icon name="cloud" size="xs" />
-      {syncTimeText ? `Sync · ${syncTimeText}` : 'Sync'}
+      Sync
     </span>
   )
 }

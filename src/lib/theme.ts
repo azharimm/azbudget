@@ -76,6 +76,7 @@ export function createThemeInitScript(): string {
     'var l;' +
     langInit +
     "if(l!=='id'&&l!=='en'){l='id';}r.lang=l;r.dataset.lang=l;" +
+    "if(localStorage.getItem('azbudget:last-session')){r.dataset.hasSession='1';}" +
     "if(q.get('rm')==='1'){r.classList.add('rm');}" +
     '}catch(e){}})();'
   )

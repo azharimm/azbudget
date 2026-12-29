@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -28,13 +29,17 @@ function readCachedSession(): MeResponse | null {
   }
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
 function writeCachedSession(me: MeResponse | null): void {
   if (typeof window === 'undefined') return
   try {
     if (!me) {
       window.localStorage.removeItem(LAST_SESSION_KEY)
+      delete document.documentElement.dataset.hasSession
     } else {
       window.localStorage.setItem(LAST_SESSION_KEY, JSON.stringify(me))
+      document.documentElement.dataset.hasSession = '1'
     }
   } catch {
     // Ignore storage quota errors.
@@ -129,6 +134,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await wipeAllPartitions()
   }, [applyAnonymous, me])
 
+  useIsomorphicLayoutEffect(() => {
+    const cached = readCachedSession()
+    if (cached) {
+      setMe(cached)
+      setStatus('authenticated')
+    }
+  }, [])
+
   useEffect(() => {
     const id = requestId.current + 1
     requestId.current = id
@@ -157,6 +170,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [applyAnonymous, applyAuthenticated])
 
+  useIsomorphicLayoutEffect(() => {
+    const cached = readCachedSession()
+    if (cached) {
+      setMe(cached)
+      setStatus('authenticated')
+    }
+  }, [])
+
   useEffect(() => {
     const handleInvalid = (event: Event) => {
       const detail = (event as CustomEvent<{ code?: string }>).detail
@@ -166,6 +187,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     window.addEventListener(SESSION_INVALID_EVENT, handleInvalid)
     return () => window.removeEventListener(SESSION_INVALID_EVENT, handleInvalid)
   }, [applyAnonymous])
+
+  useIsomorphicLayoutEffect(() => {
+    const cached = readCachedSession()
+    if (cached) {
+      setMe(cached)
+      setStatus('authenticated')
+    }
+  }, [])
 
   useEffect(() => {
     return subscribeSyncBroadcast((msg) => {
