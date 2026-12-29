@@ -11,6 +11,7 @@ import {
   RevisiSheet,
 } from '@/components/budget/budget-sheets'
 import { AddFundingSheet, SummaryReportSheet } from '@/components/budget/summary-report-sheets'
+import { ReviewPanel } from '@/components/budget/review-panel'
 import { Icon } from '@/components/icon'
 import { Illustration } from '@/components/illustration'
 import { useSync } from '@/components/providers/sync-provider'
@@ -39,7 +40,7 @@ function itemStatusBadge(item: BudgetItemView): { label: string; cls: string; ic
   return { label: 'Dalam budget', cls: 'bdg g', icon: 'check' }
 }
 
-type BudgetTab = 'pemakaian' | 'rencana'
+type BudgetTab = 'pemakaian' | 'rencana' | 'review'
 
 type ActiveSheet =
   | { kind: 'month' }
@@ -59,7 +60,9 @@ export function BudgetPage() {
   const { saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
 
   const [month, setMonth] = useState<string | null>(search.month ?? null)
-  const [tab, setTab] = useState<BudgetTab>(search.tab === 'rencana' ? 'rencana' : 'pemakaian')
+  const [tab, setTab] = useState<BudgetTab>(
+    search.tab === 'review' ? 'review' : search.tab === 'rencana' ? 'rencana' : 'pemakaian',
+  )
   const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -194,12 +197,19 @@ export function BudgetPage() {
         </div>
       ) : (
         <>
-          {isClosed ? (
+          {isClosed && tab !== 'review' ? (
             <div className="ban g" role="status">
               <Icon name="lock" />
               <div className="grow">
                 <b>Periode {monthLabel} sudah ditutup</b>
                 <p>Semua pos dan transaksi di bulan ini bersifat baca-saja untuk menjaga arsip.</p>
+                <button
+                  type="button"
+                  className="act"
+                  onClick={() => setTab('review')}
+                >
+                  Lihat review / buka ulang
+                </button>
               </div>
             </div>
           ) : null}
@@ -223,9 +233,25 @@ export function BudgetPage() {
             >
               Rencana
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'review'}
+              className={cx(tab === 'review' && 'on')}
+              data-testid="budget-tab-review"
+              onClick={() => setTab('review')}
+            >
+              Review
+            </button>
           </div>
 
-          {tab === 'pemakaian' ? (
+          {tab === 'review' ? (
+            <ReviewPanel
+              workspace={workspace}
+              onChanged={reload}
+              onGoToPemakaian={() => setTab('pemakaian')}
+            />
+          ) : tab === 'pemakaian' ? (
             <>
               {/* Desktop Table */}
               <div className="only-d">
