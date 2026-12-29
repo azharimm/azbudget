@@ -20,6 +20,7 @@ import { GoogleSignInButton } from '@/components/public-nav'
 import { cx } from '@/lib/cx'
 import { pageTitleForPath } from '@/lib/navigation'
 import { createThemeInitScript } from '@/lib/theme'
+import { useTabSwipeNavigation } from '@/lib/use-tab-swipe'
 import appCss from '@/styles/index.css?url'
 
 const DEFAULT_TITLE = 'AzBudget — Ringkasan Keluarga'
@@ -89,6 +90,15 @@ function RootLayout() {
   const isMember = status === 'authenticated' && Boolean(me?.membership)
   const isAppPath = APP_PATHS.has(pathname)
   const showApp = isAppPath || (pathname === '/' && isMember)
+  const { isMainTab } = pageTitleForPath(pathname)
+
+  const swipeHandlers = useTabSwipeNavigation({
+    enabled: showApp && isMember && isMainTab && !catatOpen,
+    pathname,
+    onNavigate: (to) => {
+      void navigate({ to })
+    },
+  })
 
   useEffect(() => {
     if (!isAppPath || isMember || sessionExpired) return
@@ -142,7 +152,6 @@ function RootLayout() {
       )
     }
 
-    const { isMainTab } = pageTitleForPath(pathname)
     const isWide = WIDE_PATHS.has(pathname)
 
     return (
@@ -150,7 +159,7 @@ function RootLayout() {
         <AppSidebar onOpenCatat={openCatat} />
         <div className="app">
           <AppTopBar />
-          <main id="main" tabIndex={-1}>
+          <main id="main" tabIndex={-1} {...swipeHandlers}>
             {swUpdateAvailable ? (
               <div className="ban" role="status" data-testid="sw-update-banner">
                 <Icon name="refresh-cw" />
