@@ -191,7 +191,7 @@ button.row{width:100%;text-align:left}
 .state p{color:var(--muted)}
 .state .acts{display:flex;flex-direction:column;gap:var(--sp-2);width:100%;max-width:300px;margin-top:var(--sp-3)}
 .state.compact{margin:0 auto;padding:var(--sp-3) 0}.state.compact svg.il{width:170px}
-.sk{display:block;background:linear-gradient(90deg,var(--skel) 25%,var(--skel-hi) 50%,var(--skel) 75%);background-size:200% 100%;border-radius:6px;animation:sh 1.4s linear infinite}
+.sk,.skel{display:block;background:linear-gradient(90deg,var(--skel) 25%,var(--skel-hi) 50%,var(--skel) 75%);background-size:200% 100%;border-radius:6px;animation:sh 1.4s linear infinite}
 @keyframes sh{from{background-position:100% 0}to{background-position:-100% 0}}
 .timeline .row{align-items:flex-start}
 .tl{width:10px;height:10px;margin:6px 4px 0;border-radius:50%;background:var(--primary);flex:none}.tl.n{background:var(--line-strong)}

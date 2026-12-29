@@ -115,21 +115,21 @@ export function SummaryPage() {
     return (
       <div className="col" aria-busy="true">
         <div className="month">
-          <div className="skel" style={{ width: 160, height: 32 }} />
-          <div className="skel" style={{ width: 96, height: 26 }} />
+          <div className="sk" style={{ width: 160, height: 32 }} />
+          <div className="sk" style={{ width: 96, height: 26 }} />
         </div>
         <div className="cols">
           <div className="col">
             <div className="card">
-              <div className="skel" style={{ height: 180 }} />
+              <div className="sk" style={{ height: 180 }} />
             </div>
             <div className="card">
-              <div className="skel" style={{ height: 100 }} />
+              <div className="sk" style={{ height: 100 }} />
             </div>
           </div>
           <div className="col">
             <div className="card">
-              <div className="skel" style={{ height: 200 }} />
+              <div className="sk" style={{ height: 200 }} />
             </div>
           </div>
         </div>

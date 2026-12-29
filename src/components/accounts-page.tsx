@@ -156,15 +156,15 @@ export function AccountsPage() {
         <div className="cols rcols">
           <div className="col">
             <div className="card">
-              <div className="skel" style={{ height: 140 }} />
+              <div className="sk" style={{ height: 140 }} />
             </div>
             <div className="card">
-              <div className="skel" style={{ height: 120 }} />
+              <div className="sk" style={{ height: 120 }} />
             </div>
           </div>
           <div className="col">
             <div className="card">
-              <div className="skel" style={{ height: 220 }} />
+              <div className="sk" style={{ height: 220 }} />
             </div>
           </div>
         </div>

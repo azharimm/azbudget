@@ -76,10 +76,10 @@ export function GoalsPage() {
     return (
       <div className="col" data-testid="goals-page" aria-busy="true">
         <div className="card">
-          <div className="skel" style={{ height: 110 }} />
+          <div className="sk" style={{ height: 110 }} />
         </div>
         <div className="card">
-          <div className="skel" style={{ height: 90 }} />
+          <div className="sk" style={{ height: 90 }} />
         </div>
       </div>
     )

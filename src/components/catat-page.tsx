@@ -168,15 +168,15 @@ export function CatatPage() {
     return (
       <div className="col" data-testid="catat-page">
         <div className="chips">
-          <div className="skel" style={{ width: 72, height: 34, borderRadius: 999 }} />
-          <div className="skel" style={{ width: 72, height: 34, borderRadius: 999 }} />
-          <div className="skel" style={{ width: 84, height: 34, borderRadius: 999 }} />
-          <div className="skel" style={{ width: 76, height: 34, borderRadius: 999 }} />
+          <div className="sk" style={{ width: 72, height: 34, borderRadius: 999 }} />
+          <div className="sk" style={{ width: 72, height: 34, borderRadius: 999 }} />
+          <div className="sk" style={{ width: 84, height: 34, borderRadius: 999 }} />
+          <div className="sk" style={{ width: 76, height: 34, borderRadius: 999 }} />
         </div>
         <div className="card">
-          <div className="skel" style={{ height: 64 }} />
-          <div className="skel" style={{ height: 48 }} />
-          <div className="skel" style={{ height: 48 }} />
+          <div className="sk" style={{ height: 64 }} />
+          <div className="sk" style={{ height: 48 }} />
+          <div className="sk" style={{ height: 48 }} />
         </div>
       </div>
     )

@@ -121,11 +121,11 @@ export function BudgetPage() {
     return (
       <div className="col" aria-busy="true">
         <div className="month">
-          <div className="skel" style={{ width: 160, height: 32 }} />
-          <div className="skel" style={{ width: 96, height: 26 }} />
+          <div className="sk" style={{ width: 160, height: 32 }} />
+          <div className="sk" style={{ width: 96, height: 26 }} />
         </div>
         <div className="card">
-          <div className="skel" style={{ height: 260 }} />
+          <div className="sk" style={{ height: 260 }} />
         </div>
       </div>
     )

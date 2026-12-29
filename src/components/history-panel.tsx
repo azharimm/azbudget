@@ -277,11 +277,11 @@ export function HistoryPanel({
   if (loading && !mergedData) {
     return (
       <div className="col" data-testid="history-panel">
-        <div className="skel" style={{ height: 46 }} />
+        <div className="sk" style={{ height: 46 }} />
         <div className="card">
-          <div className="skel" style={{ height: 22 }} />
-          <div className="skel" style={{ height: 22 }} />
-          <div className="skel" style={{ height: 22 }} />
+          <div className="sk" style={{ height: 22 }} />
+          <div className="sk" style={{ height: 22 }} />
+          <div className="sk" style={{ height: 22 }} />
         </div>
       </div>
     )
