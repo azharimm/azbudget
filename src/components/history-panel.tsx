@@ -1,95 +1,70 @@
-import { useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { AuditTrailPanel, EntityAuditModal } from '@/components/audit-panel'
+import { Link, useRouterState } from '@tanstack/react-router'
+import { useCallback, useEffect, useState } from 'react'
+import { AuditTrailPanel } from '@/components/audit-panel'
+import type { PickerAccount } from '@/components/catat/account-picker-sheet'
+import {
+  DeleteTransactionSheet,
+  EditTransactionSheet,
+  FilterSheet,
+  TransactionDetailSheet,
+  type HistoryFilterState,
+} from '@/components/history/transaction-sheets'
 import { Icon } from '@/components/icon'
-import { Modal } from '@/components/ui/modal'
+import { Illustration } from '@/components/illustration'
 import { useSession } from '@/components/providers/session-provider'
 import { useSync } from '@/components/providers/sync-provider'
-import { useToast } from '@/components/providers/toast-provider'
-import {
-  EVENT_KIND_ICON,
-  EVENT_KIND_LABEL,
-  EVENT_STATUS_LABEL,
-} from '@/components/phase3-labels'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
-import { formatDateShort } from '@/lib/format-date'
+import { cx } from '@/lib/cx'
+import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
 import { applyOutboxToHistory } from '@/lib/provisional'
-import { formatRupiah, formatRupiahSigned, parseRupiah } from '@/shared/format'
-import {
-  freshOperationId,
-  type EventMutationResult,
-  type HistoryEventView,
-  type HistoryResponse,
-} from '@/shared/phase3'
+import type { AccountCategory } from '@/lib/providers'
+import { formatRupiah } from '@/shared/format'
+import type { HistoryEventView, HistoryResponse } from '@/shared/phase3'
+import type { AccountsWorkspace } from '@/shared/phase4'
 
-type HistoryModal =
-  | { kind: 'edit'; event: HistoryEventView }
-  | { kind: 'delete'; event: HistoryEventView }
-  | { kind: 'audit'; event: HistoryEventView }
-  | null
+const KIND_META: Record<string, { label: string; badge: string; tile: string; icon: string }> = {
+  expense: { label: 'Pengeluaran', badge: 'r', tile: 'r', icon: 'arrow-up-right' },
+  income: { label: 'Pemasukan', badge: 'g', tile: 'g', icon: 'arrow-down-left' },
+  transfer: { label: 'Transfer', badge: 'i', tile: 'i', icon: 'arrow-left-right' },
+  refund: { label: 'Pengembalian', badge: '', tile: '', icon: 'undo-2' },
+  adjustment: { label: 'Penyesuaian', badge: 'w', tile: 'w', icon: 'sliders-horizontal' },
+  goal_allocation: { label: 'Alokasi', badge: 'w', tile: 'a', icon: 'target' },
+  goal_release: { label: 'Pelepasan', badge: '', tile: '', icon: 'target' },
+  goal_usage: { label: 'Pemakaian tujuan', badge: 'i', tile: 'i', icon: 'target' },
+}
+
+function asCategory(type: string): AccountCategory {
+  if (type === 'bank' || type === 'investment' || type === 'cash' || type === 'ewallet') {
+    return type
+  }
+  return 'bank'
+}
 
 export function RiwayatPage() {
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
-  const [initialParams] = useState(() => {
-    const params = new URLSearchParams(searchStr)
-    return {
-      itemId: params.get('item'),
-      tab: params.get('tab') === 'audit' ? ('audit' as const) : ('transactions' as const),
-      entityType: params.get('entityType'),
-      entityId: params.get('entityId'),
-    }
-  })
-  const [tab, setTab] = useState<'transactions' | 'audit'>(initialParams.tab)
+  const params = new URLSearchParams(searchStr)
+  const initialItemId = params.get('item')
+  const tab = params.get('tab') === 'audit' ? 'audit' : 'transactions'
+  const entityType = params.get('entityType')
+  const entityId = params.get('entityId')
+
+  if (tab === 'audit') {
+    return (
+      <div className="col" data-testid="riwayat-page">
+        <div className="hrow">
+          <p className="sm muted">Jejak perubahan data keluarga.</p>
+          <Link className="lnk" to="/riwayat">
+            Lihat transaksi
+          </Link>
+        </div>
+        <AuditTrailPanel initialEntityType={entityType} initialEntityId={entityId} />
+      </div>
+    )
+  }
 
   return (
     <div data-testid="riwayat-page">
-      <div className="topbar">
-        <div>
-          <h1>Riwayat &amp; Jejak Perubahan</h1>
-          <p className="topbar-sub">
-            Lihat seluruh transaksi keluarga dan telusuri siapa mengubah apa, kapan, nilai sebelum/sesudah,
-            serta alasannya.
-          </p>
-        </div>
-        <div className="topbar-acts">
-          <a className="btn primary" href="/catat">
-            <Icon name="plus" />
-            Catat transaksi
-          </a>
-        </div>
-      </div>
-
-      <div className="pills" style={{ marginBottom: 'var(--s4)' }} data-testid="riwayat-tabs">
-        <button
-          type="button"
-          className="pill"
-          aria-pressed={tab === 'transactions'}
-          data-testid="riwayat-tab-transactions"
-          onClick={() => setTab('transactions')}
-        >
-          <Icon name="receipt" size="sm" />
-          Transaksi keluarga
-        </button>
-        <button
-          type="button"
-          className="pill"
-          aria-pressed={tab === 'audit'}
-          data-testid="riwayat-tab-audit"
-          onClick={() => setTab('audit')}
-        >
-          <Icon name="history" size="sm" />
-          Riwayat perubahan (Audit)
-        </button>
-      </div>
-
-      {tab === 'transactions' ? (
-        <HistoryPanel title="Semua transaksi keluarga" initialItemId={initialParams.itemId} />
-      ) : (
-        <AuditTrailPanel
-          initialEntityType={initialParams.entityType}
-          initialEntityId={initialParams.entityId}
-        />
-      )}
+      <HistoryPanel initialItemId={initialItemId} />
     </div>
   )
 }
@@ -109,7 +84,6 @@ export function HistoryPanel({
   initialMonth = null,
   onChanged,
 }: HistoryPanelProps) {
-  const { show } = useToast()
   const { me } = useSession()
   const {
     isOnline,
@@ -119,41 +93,82 @@ export function HistoryPanel({
     snapshotsTick,
     markOfflineFromNetworkError,
   } = useSync()
+
   const [search, setSearch] = useState('')
-  const [month, setMonth] = useState(initialMonth ?? '')
-  const [accountId, setAccountId] = useState('')
-  const [budgetItemId, setBudgetItemId] = useState(initialItemId ?? '')
-  const [createdBy, setCreatedBy] = useState('')
-  const [kind, setKind] = useState('')
-  const [status, setStatus] = useState('')
+  const [filters, setFilters] = useState<HistoryFilterState>({
+    month: initialMonth ?? '',
+    accountCategory: '',
+    accountId: '',
+    budgetItemId: initialItemId ?? '',
+    createdBy: '',
+  })
   const [data, setData] = useState<HistoryResponse | null>(null)
+  const [accountsMeta, setAccountsMeta] = useState<PickerAccount[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
-  const [modal, setModal] = useState<HistoryModal>(null)
 
-  const refresh = useCallback(() => setTick((value) => value + 1), [])
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [detailEvent, setDetailEvent] = useState<HistoryEventView | null>(null)
+  const [editEvent, setEditEvent] = useState<HistoryEventView | null>(null)
+  const [deleteEvent, setDeleteEvent] = useState<HistoryEventView | null>(null)
+
+  const refresh = useCallback(() => {
+    setTick((value) => value + 1)
+    onChanged?.()
+  }, [onChanged])
 
   useEffect(() => {
     let active = true
     const params = new URLSearchParams()
     if (search.trim()) params.set('search', search.trim())
-    if (month) params.set('month', month)
-    if (accountId) params.set('accountId', accountId)
-    if (budgetItemId) params.set('budgetItemId', budgetItemId)
-    if (createdBy) params.set('createdBy', createdBy)
-    if (!compact) {
-      if (kind) params.set('kind', kind)
-      if (status) params.set('status', status)
-    }
+    if (filters.month) params.set('month', filters.month)
+    if (filters.accountId) params.set('accountId', filters.accountId)
+    if (filters.budgetItemId) params.set('budgetItemId', filters.budgetItemId)
+    if (filters.createdBy) params.set('createdBy', filters.createdBy)
     params.set('limit', compact ? '6' : '200')
-    const hasFilter = Boolean(search.trim() || month || accountId || budgetItemId || createdBy || kind || status)
-    apiFetch<HistoryResponse>(`/api/history?${params.toString()}`)
-      .then((response) => {
+
+    const hasServerFilter = Boolean(
+      search.trim() ||
+        filters.month ||
+        filters.accountId ||
+        filters.budgetItemId ||
+        filters.createdBy,
+    )
+
+    Promise.all([
+      apiFetch<HistoryResponse>(`/api/history?${params.toString()}`),
+      apiFetch<AccountsWorkspace>('/api/accounts').catch(() => null),
+    ])
+      .then(([res, accData]) => {
         if (!active) return
-        setData(response)
-        if (!hasFilter && !compact) {
-          void saveSnapshot('history', response)
+        setData(res)
+        if (accData) {
+          setAccountsMeta(
+            accData.accounts.map((a) => ({
+              id: a.id,
+              name: a.name,
+              type: a.type,
+              providerId: a.providerId,
+              providerName: a.providerName,
+              balance: a.cachedBalance,
+              isDedicatedPocket: a.isDedicatedPocket,
+              status: a.status,
+            })),
+          )
+        } else {
+          setAccountsMeta(
+            res.accounts.map((a) => ({
+              id: a.id,
+              name: a.name,
+              type: asCategory(a.type),
+              balance: null,
+              status: a.status,
+            })),
+          )
+        }
+        if (!compact && !hasServerFilter) {
+          void saveSnapshot('history', res)
         }
         setError(null)
         setLoading(false)
@@ -165,6 +180,15 @@ export function HistoryPanel({
           const cached = await loadSnapshot('history')
           if (cached && active) {
             setData(cached.data)
+            setAccountsMeta(
+              cached.data.accounts.map((a) => ({
+                id: a.id,
+                name: a.name,
+                type: asCategory(a.type),
+                balance: null,
+                status: a.status,
+              })),
+            )
             setError(null)
             setLoading(false)
             return
@@ -173,752 +197,441 @@ export function HistoryPanel({
         setError(errorMessage(err))
         setLoading(false)
       })
+
     return () => {
       active = false
     }
   }, [
-    search,
-    month,
-    accountId,
-    budgetItemId,
-    createdBy,
-    kind,
-    status,
     compact,
-    tick,
-    snapshotsTick,
-    saveSnapshot,
+    filters.accountId,
+    filters.budgetItemId,
+    filters.createdBy,
+    filters.month,
     loadSnapshot,
     markOfflineFromNetworkError,
+    saveSnapshot,
+    search,
+    snapshotsTick,
+    tick,
   ])
 
-  function handleChanged(message: string) {
-    show(message, 'circle-check')
-    setModal(null)
-    refresh()
-    onChanged?.()
+  const mergedData = data
+    ? applyOutboxToHistory(data, outbox, me?.user.id ?? 'me', me?.user.name ?? 'Saya')
+    : null
+
+  const allEvents = mergedData?.events ?? []
+  const filteredEvents = filters.accountCategory
+    ? allEvents.filter((evt) =>
+        evt.entries.some((entry) => {
+          const acc = accountsMeta.find((a) => a.id === entry.accountId)
+          return acc?.type === filters.accountCategory
+        }),
+      )
+    : allEvents
+
+  const activeFilterCount =
+    (filters.month ? 1 : 0) +
+    (filters.accountCategory ? 1 : 0) +
+    (filters.accountId ? 1 : 0) +
+    (filters.budgetItemId ? 1 : 0) +
+    (filters.createdBy ? 1 : 0)
+
+  const hasAnyFilter = Boolean(search.trim() || activeFilterCount > 0)
+
+  // Summary totals (excluding void)
+  let expenseTotal = 0
+  let transferTotal = 0
+  let goalTotal = 0
+  let incomeTotal = 0
+  for (const evt of filteredEvents) {
+    if (evt.status === 'void') continue
+    if (evt.kind === 'expense') expenseTotal += evt.amount
+    else if (evt.kind === 'refund') expenseTotal -= evt.amount
+    else if (evt.kind === 'transfer') transferTotal += evt.amount
+    else if (evt.kind === 'goal_allocation') goalTotal += evt.amount
+    else if (evt.kind === 'income') incomeTotal += evt.amount
+  }
+
+  // Group events by date for mobile
+  const groupedByDate: Array<{ date: string; events: HistoryEventView[] }> = []
+  for (const evt of filteredEvents) {
+    const last = groupedByDate[groupedByDate.length - 1]
+    if (last && last.date === evt.occurredOn) {
+      last.events.push(evt)
+    } else {
+      groupedByDate.push({ date: evt.occurredOn, events: [evt] })
+    }
   }
 
   function resetFilters() {
     setSearch('')
-    setMonth('')
-    setAccountId('')
-    setBudgetItemId('')
-    setCreatedBy('')
-    setKind('')
-    setStatus('')
+    setFilters({
+      month: '',
+      accountCategory: '',
+      accountId: '',
+      budgetItemId: '',
+      createdBy: '',
+    })
   }
 
-  const mergedData = data
-    ? applyOutboxToHistory(data, outbox, me?.user.id ?? 'local', me?.user.name ?? 'Anda')
-    : null
-  const events = mergedData?.events ?? []
-
-  return (
-    <section className="card pad stack" data-testid="history-panel">
-      <div className="sec-head" style={{ marginBottom: 0 }}>
-        <div>
-          <h2>{title ?? 'Riwayat transaksi'}</h2>
-          <small className="muted">
-            {data ? `${data.total} transaksi` : 'Memuat riwayat...'}
-            {data?.filters.month ? ` · ${data.filters.month}` : ''}
-          </small>
+  if (loading && !mergedData) {
+    return (
+      <div className="col" data-testid="history-panel">
+        <div className="skel" style={{ height: 46 }} />
+        <div className="card">
+          <div className="skel" style={{ height: 22 }} />
+          <div className="skel" style={{ height: 22 }} />
+          <div className="skel" style={{ height: 22 }} />
         </div>
-        {compact ? (
-          <a className="btn ghost" href="/riwayat">
-            <Icon name="history" />
-            Buka Riwayat lengkap
-          </a>
-        ) : (
-          <button type="button" className="btn ghost" onClick={resetFilters} data-testid="history-reset">
-            <Icon name="refresh-cw" />
-            Reset filter
-          </button>
-        )}
       </div>
-
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input
-          className="input"
-          style={{ flex: '1 1 180px', minWidth: 160 }}
-          placeholder="Cari keterangan, pos, atau rekening..."
-          aria-label="Cari riwayat"
-          value={search}
-          data-testid="history-search"
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <select
-          className="input"
-          style={{ width: 'auto' }}
-          aria-label="Filter pencatat"
-          value={createdBy}
-          data-testid="history-recorder"
-          onChange={(event) => setCreatedBy(event.target.value)}
-        >
-          <option value="">Semua pencatat</option>
-          {(data?.members ?? []).map((member) => (
-            <option key={member.userId} value={member.userId}>
-              {member.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {!compact ? (
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="history-month">Periode</label>
-            <select
-              id="history-month"
-              className="input"
-              value={month}
-              data-testid="history-month"
-              onChange={(event) => setMonth(event.target.value)}
-            >
-              <option value="">Semua periode</option>
-              {(data?.periods ?? []).map((period) => (
-                <option key={period.id} value={period.month}>
-                  {period.month} ({period.status === 'closed' ? 'ditutup' : 'aktif'})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="history-account">Rekening</label>
-            <select
-              id="history-account"
-              className="input"
-              value={accountId}
-              data-testid="history-account"
-              onChange={(event) => setAccountId(event.target.value)}
-            >
-              <option value="">Semua rekening</option>
-              {(data?.accounts ?? []).map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="history-item">Pos budget</label>
-            <select
-              id="history-item"
-              className="input"
-              value={budgetItemId}
-              data-testid="history-item"
-              onChange={(event) => setBudgetItemId(event.target.value)}
-            >
-              <option value="">Semua pos</option>
-              {(data?.items ?? []).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} ({item.month})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="history-kind">Jenis transaksi</label>
-            <select
-              id="history-kind"
-              className="input"
-              value={kind}
-              data-testid="history-kind"
-              onChange={(event) => setKind(event.target.value)}
-            >
-              <option value="">Semua jenis</option>
-              <option value="income">Pemasukan</option>
-              <option value="expense">Pengeluaran</option>
-              <option value="transfer">Transfer</option>
-              <option value="refund">Pengembalian</option>
-              <option value="adjustment">Koreksi</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="history-status">Status</label>
-            <select
-              id="history-status"
-              className="input"
-              value={status}
-              data-testid="history-status"
-              onChange={(event) => setStatus(event.target.value)}
-            >
-              <option value="">Semua status</option>
-              <option value="posted">Tercatat</option>
-              <option value="scheduled">Terjadwal</option>
-              <option value="void">Dibatalkan</option>
-            </select>
-          </div>
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="banner danger" role="alert">
-          <Icon name="alert-circle" />
-          <div>{error}</div>
-          <div className="acts">
-            <button type="button" className="btn" onClick={refresh}>
-              <Icon name="refresh-cw" />
-              Coba lagi
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {loading && !data ? (
-        <div className="stack-sm">
-          <div className="sk" style={{ height: 44 }} />
-          <div className="sk" style={{ height: 44 }} />
-          <p className="muted">Memuat riwayat transaksi...</p>
-        </div>
-      ) : events.length === 0 ? (
-        <p className="muted" data-testid="history-empty">
-          Belum ada transaksi yang cocok dengan filter ini.
-        </p>
-      ) : (
-        <div className="rows" data-testid="history-rows">
-          {events.map((event) => (
-            <HistoryRow
-              key={event.id}
-              event={event}
-              isOnline={isOnline}
-              onEdit={() => setModal({ kind: 'edit', event })}
-              onDelete={() => setModal({ kind: 'delete', event })}
-              onAudit={() => setModal({ kind: 'audit', event })}
-            />
-          ))}
-        </div>
-      )}
-
-      {modal?.kind === 'edit' && data ? (
-        <EditEventModal
-          event={modal.event}
-          accounts={data.accounts}
-          items={data.items}
-          onClose={() => setModal(null)}
-          onSaved={() => handleChanged('Transaksi diperbarui')}
-        />
-      ) : null}
-
-      {modal?.kind === 'delete' ? (
-        <DeleteEventModal
-          event={modal.event}
-          onClose={() => setModal(null)}
-          onSaved={() => handleChanged('Transaksi dibatalkan dan saldo dikembalikan')}
-        />
-      ) : null}
-
-      {modal?.kind === 'audit' ? (
-        <EntityAuditModal
-          entityType="financial_event"
-          entityId={modal.event.id}
-          title={modal.event.description.trim() || EVENT_KIND_LABEL[modal.event.kind] || modal.event.kind}
-          onClose={() => setModal(null)}
-        />
-      ) : null}
-    </section>
-  )
-}
-
-function eventDisplayAmount(event: HistoryEventView): number {
-  if (event.kind === 'transfer') return event.amount
-  if (event.kind === 'expense') return -event.amount
-  if (event.kind === 'adjustment') {
-    return event.entries.reduce((sum, entry) => sum + entry.delta, 0)
+    )
   }
-  return event.amount
-}
 
-function HistoryRow({
-  event,
-  isOnline,
-  onEdit,
-  onDelete,
-  onAudit,
-}: {
-  event: HistoryEventView
-  isOnline: boolean
-  onEdit: () => void
-  onDelete: () => void
-  onAudit: () => void
-}) {
-  const isPending = event.id.startsWith('pending:')
-  const amount = eventDisplayAmount(event)
-  const voided = event.status === 'void'
-  const thumbStyle = isPending
-    ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
-    : voided
-      ? { background: 'var(--rail)', color: 'var(--ink-mute)' }
-      : event.status === 'scheduled'
-        ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
-        : event.kind === 'transfer'
-          ? { background: 'var(--info-soft)', color: 'var(--info)' }
-          : event.kind === 'income' || event.kind === 'refund'
-            ? { background: 'var(--ok-soft)', color: 'var(--ok)' }
-            : undefined
-
-  const title =
-    event.description.trim() ||
-    `${EVENT_KIND_LABEL[event.kind] ?? event.kind}${event.budgetItemName ? ` · ${event.budgetItemName}` : ''}`
-  const entryText = event.entries
-    .map((entry) => `${entry.accountName || 'Rekening'} ${formatRupiahSigned(entry.delta)}`)
-    .join(' · ')
-  const metaParts = [
-    event.budgetItemName ? `Pos: ${event.budgetItemName}` : null,
-    entryText || null,
-    formatDateShort(event.occurredOn),
-    `Oleh ${event.createdByName}`,
-    event.periodMonth,
-    event.refundOfDescription ? `Refund dari: ${event.refundOfDescription}` : null,
-  ].filter((part): part is string => Boolean(part))
-
-  return (
-    <div className="row" data-testid="history-row" data-event-id={event.id} data-event-kind={event.kind}>
-      <div className="thumb" style={thumbStyle}>
-        <Icon name={isPending ? 'clock' : (EVENT_KIND_ICON[event.kind] ?? 'receipt')} />
-      </div>
-      <div style={{ minWidth: 0 }}>
-        <b title={title}>{title}</b>
-        <small>{metaParts.join(' · ')}</small>
-      </div>
-      <span className={`num ${voided ? 'muted' : amount < 0 ? 'neg' : amount > 0 ? 'pos' : ''}`}>
-        {formatRupiahSigned(amount)}
-      </span>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span
-          className={
-            isPending
-              ? 'badge warn'
-              : event.status === 'posted'
-                ? 'badge ok'
-                : event.status === 'scheduled'
-                  ? 'badge warn'
-                  : 'badge danger'
-          }
-        >
-          {isPending ? 'Menunggu sinkronisasi' : (EVENT_STATUS_LABEL[event.status] ?? event.status)}
-        </span>
-        {event.editable && isOnline ? (
-          <button
-            type="button"
-            className="btn ghost"
-            style={{ minHeight: 32, padding: '0 10px' }}
-            data-testid="history-edit"
-            onClick={onEdit}
-          >
-            <Icon name="edit-3" size="sm" />
-            Ubah
-          </button>
-        ) : null}
-        {event.deletable && isOnline ? (
-          <button
-            type="button"
-            className="btn ghost"
-            style={{ minHeight: 32, padding: '0 10px' }}
-            data-testid="history-delete"
-            onClick={onDelete}
-          >
-            <Icon name="trash-2" size="sm" />
-            Hapus
-          </button>
-        ) : null}
+  if (error && !mergedData) {
+    return (
+      <div className="state" data-testid="history-panel">
+        <Illustration name="offline" />
+        <h2>Riwayat transaksi belum termuat</h2>
+        <p>{error}</p>
         <button
           type="button"
-          className="btn ghost"
-          style={{ minHeight: 32, padding: '0 10px' }}
-          data-testid="history-audit"
-          onClick={onAudit}
+          className="btn"
+          onClick={() => {
+            setLoading(true)
+            refresh()
+          }}
         >
-          <Icon name="history" size="sm" />
-          Jejak
+          Coba lagi
         </button>
       </div>
+    )
+  }
+
+  const summaryCard = (
+    <div className="card">
+      <div className="grid2 g4">
+        <div className="stat">
+          <span className="k">Pengeluaran detail</span>
+          <span className="v">{formatRupiah(Math.max(0, expenseTotal))}</span>
+        </div>
+        <div className="stat">
+          <span className="k">Transfer</span>
+          <span className="v">{formatRupiah(transferTotal)}</span>
+        </div>
+        <div className="stat">
+          <span className="k">Setoran tujuan</span>
+          <span className="v">{formatRupiah(goalTotal)}</span>
+        </div>
+        <div className="stat">
+          <span className="k">Pemasukan</span>
+          <span className="v">{formatRupiah(incomeTotal)}</span>
+        </div>
+      </div>
+      <p className="note">
+        <Icon name="info" size="s" />
+        <span>
+          Transfer dan setoran tujuan tidak masuk total pengeluaran. Laporan ringkas ada di detail pos.
+        </span>
+      </p>
     </div>
   )
-}
-
-function EditEventModal({
-  event,
-  accounts,
-  items,
-  onClose,
-  onSaved,
-}: {
-  event: HistoryEventView
-  accounts: HistoryResponse['accounts']
-  items: HistoryResponse['items']
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const activeAccounts = accounts.filter((account) => account.status === 'active')
-  const firstEntry = event.entries[0]
-  const secondEntry = event.entries[1]
-  const isTransfer = event.kind === 'transfer'
-  const isAdjustment = event.kind === 'adjustment'
-  const usesBudgetItem = event.kind === 'expense' || event.kind === 'refund'
-
-  const [amount, setAmount] = useState(String(event.amount))
-  const [occurredOn, setOccurredOn] = useState(event.occurredOn)
-  const [accountId, setAccountId] = useState(firstEntry?.accountId ?? '')
-  const [fromAccountId, setFromAccountId] = useState(
-    event.entries.find((entry) => entry.delta < 0)?.accountId ?? firstEntry?.accountId ?? '',
-  )
-  const [toAccountId, setToAccountId] = useState(
-    event.entries.find((entry) => entry.delta > 0)?.accountId ?? secondEntry?.accountId ?? '',
-  )
-  const [budgetItemId, setBudgetItemId] = useState(event.budgetItemId ?? '')
-  const [description, setDescription] = useState(event.description)
-  const [note, setNote] = useState(event.note ?? '')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [operationId, setOperationId] = useState(() => freshOperationId())
-
-  const itemOptions = items.filter((item) => !event.periodMonth || item.month === event.periodMonth)
-
-  async function submit(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault()
-    setError(null)
-    const parsed = parseRupiah(amount)
-    if (parsed === null || parsed < 1) {
-      setError('Nominal harus berupa Rupiah bulat lebih dari 0.')
-      return
-    }
-    if (!occurredOn) {
-      setError('Tanggal transaksi wajib diisi.')
-      return
-    }
-    if (isTransfer) {
-      if (!fromAccountId || !toAccountId) {
-        setError('Rekening asal dan tujuan wajib dipilih.')
-        return
-      }
-      if (fromAccountId === toAccountId) {
-        setError('Rekening asal dan tujuan harus berbeda.')
-        return
-      }
-    } else if (!accountId) {
-      setError('Rekening wajib dipilih.')
-      return
-    }
-    if (usesBudgetItem && !budgetItemId) {
-      setError('Pos budget wajib dipilih untuk pengeluaran atau pengembalian.')
-      return
-    }
-    setBusy(true)
-    try {
-      const body: Record<string, unknown> = {
-        baseRevision: event.revision,
-        occurredOn,
-        amount: parsed,
-        description: description.trim(),
-        note: note.trim() || null,
-        operationId,
-      }
-      if (isTransfer) {
-        body.fromAccountId = fromAccountId
-        body.toAccountId = toAccountId
-      } else {
-        body.accountId = accountId
-        body.budgetItemId = usesBudgetItem ? budgetItemId : null
-      }
-      await apiFetch<EventMutationResult>(`/api/events/${event.id}`, { method: 'PATCH', body })
-      onSaved()
-    } catch (err) {
-      setError(errorMessage(err))
-      setOperationId(freshOperationId())
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`Ubah ${(EVENT_KIND_LABEL[event.kind] ?? event.kind).toLowerCase()}`}
-      actions={
+    <div className="col" data-testid="history-panel">
+      {title ? <h2>{title}</h2> : null}
+
+      {!compact ? (
         <>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Batal
-          </button>
-          <button
-            type="submit"
-            form="edit-event-form"
-            className="btn primary"
-            disabled={busy}
-            data-testid="edit-event-save"
-          >
-            <Icon name="check" />
-            {busy ? 'Menyimpan...' : 'Simpan perubahan'}
-          </button>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <div className="in grow" style={{ minHeight: 46 }}>
+              <Icon name="search" />
+              <input
+                type="search"
+                placeholder="Cari transaksi"
+                aria-label="Cari transaksi"
+                value={search}
+                data-testid="history-search"
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Filter transaksi"
+              data-testid="history-filter-btn"
+              onClick={() => setFilterOpen(true)}
+            >
+              <Icon name="sliders-horizontal" />
+            </button>
+          </div>
+
+          <div className="chips">
+            <button
+              type="button"
+              className={cx('chip', filters.month && 'on')}
+              onClick={() => setFilterOpen(true)}
+            >
+              {filters.month ? formatMonthLabel(filters.month) : 'Semua periode'}
+              <Icon name="chevron-down" size="xs" />
+            </button>
+            <button
+              type="button"
+              className={cx('chip', (filters.accountId || filters.accountCategory) && 'on')}
+              onClick={() => setFilterOpen(true)}
+            >
+              {filters.accountId
+                ? accountsMeta.find((a) => a.id === filters.accountId)?.name ?? 'Rekening'
+                : 'Rekening'}
+              <Icon name="chevron-down" size="xs" />
+            </button>
+            <button
+              type="button"
+              className={cx('chip', filters.budgetItemId && 'on')}
+              onClick={() => setFilterOpen(true)}
+            >
+              {filters.budgetItemId
+                ? mergedData?.items.find((i) => i.id === filters.budgetItemId)?.name ?? 'Pos'
+                : 'Pos'}
+              <Icon name="chevron-down" size="xs" />
+            </button>
+            <button
+              type="button"
+              className={cx('chip', filters.createdBy && 'on')}
+              onClick={() => setFilterOpen(true)}
+            >
+              {filters.createdBy
+                ? mergedData?.members.find((m) => m.userId === filters.createdBy)?.name ?? 'Pencatat'
+                : 'Pencatat'}
+              <Icon name="chevron-down" size="xs" />
+            </button>
+          </div>
         </>
-      }
-    >
-      <form
-        id="edit-event-form"
-        className="stack-sm"
-        data-testid="edit-event-modal"
-        onSubmit={(formEvent) => void submit(formEvent)}
-      >
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="edit-event-amount">Nominal (Rp)</label>
-            <input
-              id="edit-event-amount"
-              className="input mono"
-              inputMode="numeric"
-              value={amount}
-              data-testid="edit-event-amount"
-              onChange={(changeEvent) => {
-                setAmount(changeEvent.target.value)
-                setOperationId(freshOperationId())
-              }}
-            />
+      ) : null}
+
+      {!isOnline ? (
+        <div className="ban w" role="status">
+          <Icon name="cloud-off" />
+          <div className="grow">
+            <b>Menampilkan riwayat tersimpan</b>
+            <p>Perubahan baru akan disinkronkan saat kembali online.</p>
           </div>
-          <div className="field">
-            <label htmlFor="edit-event-date">Tanggal transaksi</label>
-            <input
-              id="edit-event-date"
-              className="input mono"
-              type="date"
-              value={occurredOn}
-              data-testid="edit-event-date"
-              onChange={(changeEvent) => {
-                setOccurredOn(changeEvent.target.value)
-                setOperationId(freshOperationId())
-              }}
-            />
+        </div>
+      ) : null}
+
+      {filteredEvents.length === 0 ? (
+        hasAnyFilter ? (
+          <div className="state" data-testid="history-empty-search">
+            <Illustration name="search" />
+            <h2>Tidak ada transaksi yang cocok</h2>
+            <p>Coba ubah kata kunci pencarian atau hapus filter yang aktif.</p>
+            <button type="button" className="btn sec2" onClick={resetFilters}>
+              Hapus filter
+            </button>
           </div>
-          {isTransfer ? (
-            <>
-              <div className="field">
-                <label htmlFor="edit-event-from">Dari rekening</label>
-                <select
-                  id="edit-event-from"
-                  className="input"
-                  value={fromAccountId}
-                  data-testid="edit-event-from"
-                  onChange={(changeEvent) => {
-                    setFromAccountId(changeEvent.target.value)
-                    setOperationId(freshOperationId())
-                  }}
-                >
-                  <option value="">Pilih rekening</option>
-                  {activeAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="edit-event-to">Ke rekening</label>
-                <select
-                  id="edit-event-to"
-                  className="input"
-                  value={toAccountId}
-                  data-testid="edit-event-to"
-                  onChange={(changeEvent) => {
-                    setToAccountId(changeEvent.target.value)
-                    setOperationId(freshOperationId())
-                  }}
-                >
-                  <option value="">Pilih rekening</option>
-                  {activeAccounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
-          ) : (
-            <div className="field">
-              <label htmlFor="edit-event-account">Rekening</label>
-              <select
-                id="edit-event-account"
-                className="input"
-                value={accountId}
-                data-testid="edit-event-account"
-                onChange={(changeEvent) => {
-                  setAccountId(changeEvent.target.value)
-                  setOperationId(freshOperationId())
-                }}
-              >
-                <option value="">Pilih rekening</option>
-                {activeAccounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
+        ) : (
+          <div className="state" data-testid="history-empty">
+            <Illustration name="receipt" />
+            <h2>Belum ada transaksi</h2>
+            <p>Catat pengeluaran, pemasukan, atau transfer pertama keluarga di sini.</p>
+            <Link className="btn" to="/catat">
+              <Icon name="plus" />
+              <span>Catat transaksi</span>
+            </Link>
+          </div>
+        )
+      ) : (
+        <>
+          {!compact ? <div className="only-d">{summaryCard}</div> : null}
+
+          {/* Desktop Table */}
+          <div className="only-d">
+            <div className="card">
+              <table className="tbl lft">
+                <thead>
+                  <tr>
+                    <th className="l">Tanggal</th>
+                    <th className="l">Transaksi</th>
+                    <th className="l">Pos &amp; rekening</th>
+                    <th className="l">Pencatat</th>
+                    <th className="l">Jenis</th>
+                    <th>Nominal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEvents.map((evt) => {
+                    const meta = KIND_META[evt.kind] ?? {
+                      label: evt.kind,
+                      badge: '',
+                      tile: '',
+                      icon: 'receipt',
+                    }
+                    const accountLabel =
+                      evt.kind === 'transfer'
+                        ? evt.entries
+                            .map((e) => e.accountName)
+                            .filter(Boolean)
+                            .join(' → ')
+                        : evt.entries[0]?.accountName ?? '—'
+                    const contextLabel = evt.budgetItemName
+                      ? `${evt.budgetItemName} · ${accountLabel}`
+                      : accountLabel
+                    const signedText =
+                      evt.kind === 'transfer' || evt.kind === 'goal_allocation'
+                        ? formatRupiah(evt.amount)
+                        : evt.kind === 'expense'
+                          ? `−${formatRupiah(evt.amount)}`
+                          : `+${formatRupiah(evt.amount)}`
+
+                    return (
+                      <tr
+                        key={evt.id}
+                        style={{ opacity: evt.status === 'void' ? 0.55 : 1 }}
+                      >
+                        <td className="l">{formatDateShort(evt.occurredOn)}</td>
+                        <td className="l">
+                          <button
+                            type="button"
+                            className="lnk"
+                            style={{ padding: 0, textAlign: 'left', font: 'inherit', fontWeight: 650 }}
+                            data-testid={`history-row-${evt.id}`}
+                            onClick={() => setDetailEvent(evt)}
+                          >
+                            {evt.description}
+                          </button>
+                        </td>
+                        <td className="l">{contextLabel}</td>
+                        <td className="l">{evt.createdByName}</td>
+                        <td className="l">
+                          <span className={cx('bdg', meta.badge)}>
+                            {evt.status === 'void' ? 'Dibatalkan' : meta.label}
+                          </span>
+                        </td>
+                        <td>
+                          <b>{signedText}</b>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
-          )}
-          {usesBudgetItem ? (
-            <div className="field">
-              <label htmlFor="edit-event-item">Pos budget</label>
-              <select
-                id="edit-event-item"
-                className="input"
-                value={budgetItemId}
-                data-testid="edit-event-item"
-                onChange={(changeEvent) => {
-                  setBudgetItemId(changeEvent.target.value)
-                  setOperationId(freshOperationId())
-                }}
-              >
-                <option value="">Pilih pos</option>
-                {itemOptions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.month})
-                  </option>
-                ))}
-              </select>
-            </div>
+          </div>
+
+          {/* Mobile Grouped List */}
+          <div className="col only-m">
+            {groupedByDate.map((group) => (
+              <div key={group.date} className="col" style={{ gap: 8 }}>
+                <div className="sec">
+                  <h2>{formatDateShort(group.date)}</h2>
+                </div>
+                <div className="card flush">
+                  {group.events.map((evt) => {
+                    const meta = KIND_META[evt.kind] ?? {
+                      label: evt.kind,
+                      badge: '',
+                      tile: '',
+                      icon: 'receipt',
+                    }
+                    const accountLabel =
+                      evt.kind === 'transfer'
+                        ? evt.entries
+                            .map((e) => e.accountName)
+                            .filter(Boolean)
+                            .join(' → ')
+                        : evt.entries[0]?.accountName ?? '—'
+                    const subtext = [evt.budgetItemName, accountLabel, evt.createdByName]
+                      .filter(Boolean)
+                      .join(' · ')
+                    const signedText =
+                      evt.kind === 'transfer' || evt.kind === 'goal_allocation'
+                        ? formatRupiah(evt.amount)
+                        : evt.kind === 'expense'
+                          ? `−${formatRupiah(evt.amount)}`
+                          : `+${formatRupiah(evt.amount)}`
+
+                    return (
+                      <button
+                        key={evt.id}
+                        type="button"
+                        className="row"
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          opacity: evt.status === 'void' ? 0.55 : 1,
+                        }}
+                        onClick={() => setDetailEvent(evt)}
+                      >
+                        <span className={cx('tile', meta.tile)}>
+                          <Icon name={meta.icon} />
+                        </span>
+                        <div className="grow">
+                          <div className="rt">{evt.description}</div>
+                          <div className="rs">{subtext}</div>
+                        </div>
+                        <div className="rr">
+                          <span className={cx('v b', evt.kind === 'income' && 'pos')}>
+                            {signedText}
+                          </span>
+                          {evt.kind === 'transfer' || evt.kind === 'income' || evt.kind === 'goal_allocation' ? (
+                            <span className="xs muted">{meta.label}</span>
+                          ) : null}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+            {!compact ? summaryCard : null}
+          </div>
+
+          {!compact ? (
+            <Link className="btn sec2" to="/pengaturan">
+              <Icon name="download" />
+              <span>Ekspor CSV</span>
+            </Link>
           ) : null}
-        </div>
-        {isAdjustment ? (
-          <small className="hint">
-            Arah koreksi mengikuti transaksi awal; masukkan nominal tanpa tanda minus.
-          </small>
-        ) : null}
-        <div className="field">
-          <label htmlFor="edit-event-description">Keterangan</label>
-          <input
-            id="edit-event-description"
-            className="input"
-            value={description}
-            maxLength={200}
-            data-testid="edit-event-description"
-            onChange={(changeEvent) => {
-              setDescription(changeEvent.target.value)
-              setOperationId(freshOperationId())
-            }}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="edit-event-note">Catatan (opsional)</label>
-          <input
-            id="edit-event-note"
-            className="input"
-            value={note}
-            maxLength={500}
-            data-testid="edit-event-note"
-            onChange={(changeEvent) => {
-              setNote(changeEvent.target.value)
-              setOperationId(freshOperationId())
-            }}
-          />
-        </div>
-        <div className="banner info" style={{ padding: '10px 12px' }}>
-          <Icon name="info" />
-          <small>
-            Perubahan diterapkan atomik: saldo rekening lama dipulihkan lalu saldo baru dihitung ulang, dan
-            jejak audit tersimpan. Tanggal lintas bulan ditolak bila salah satu bulan sudah ditutup.
-          </small>
-        </div>
-        {error ? (
-          <div className="banner danger" role="alert" data-testid="edit-event-error">
-            <Icon name="alert-circle" />
-            <div>{error}</div>
-          </div>
-        ) : null}
-      </form>
-    </Modal>
-  )
-}
-
-function DeleteEventModal({
-  event,
-  onClose,
-  onSaved,
-}: {
-  event: HistoryEventView
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const [reason, setReason] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [operationId, setOperationId] = useState(() => freshOperationId())
-
-  async function submit(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault()
-    setError(null)
-    setBusy(true)
-    try {
-      await apiFetch<EventMutationResult>(`/api/events/${event.id}`, {
-        method: 'DELETE',
-        body: { baseRevision: event.revision, reason: reason.trim() || null, operationId },
-      })
-      onSaved()
-    } catch (err) {
-      setError(errorMessage(err))
-      setOperationId(freshOperationId())
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Hapus transaksi?"
-      actions={
-        <>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Batal
-          </button>
-          <button
-            type="submit"
-            form="delete-event-form"
-            className="btn danger"
-            disabled={busy}
-            data-testid="delete-event-confirm"
-          >
-            <Icon name="trash-2" />
-            {busy ? 'Membatalkan...' : 'Ya, hapus transaksi'}
-          </button>
         </>
-      }
-    >
-      <form
-        id="delete-event-form"
-        className="stack-sm"
-        data-testid="delete-event-modal"
-        onSubmit={(formEvent) => void submit(formEvent)}
-      >
-        <p className="muted" style={{ fontSize: 14 }}>
-          <b>{event.description || EVENT_KIND_LABEL[event.kind] || event.kind}</b> ·{' '}
-          {formatRupiah(event.amount)} · {formatDateShort(event.occurredOn)}
-        </p>
-        <p className="muted" style={{ fontSize: 13 }}>
-          Transaksi tidak dihapus permanen: statusnya menjadi dibatalkan (void), saldo rekening dikembalikan,
-          dan riwayat audit tetap tersimpan.
-        </p>
-        <div className="field">
-          <label htmlFor="delete-event-reason">Alasan (opsional)</label>
-          <input
-            id="delete-event-reason"
-            className="input"
-            value={reason}
-            maxLength={500}
-            data-testid="delete-event-reason"
-            placeholder="Contoh: Salah catat"
-            onChange={(changeEvent) => {
-              setReason(changeEvent.target.value)
-              setOperationId(freshOperationId())
-            }}
-          />
-        </div>
-        {error ? (
-          <div className="banner danger" role="alert" data-testid="delete-event-error">
-            <Icon name="alert-circle" />
-            <div>{error}</div>
-          </div>
-        ) : null}
-      </form>
-    </Modal>
+      )}
+
+      <FilterSheet
+        open={filterOpen}
+        value={filters}
+        accounts={accountsMeta}
+        items={mergedData?.items ?? []}
+        members={mergedData?.members ?? []}
+        periods={mergedData?.periods ?? []}
+        onApply={setFilters}
+        onReset={resetFilters}
+        onClose={() => setFilterOpen(false)}
+      />
+
+      <TransactionDetailSheet
+        event={detailEvent}
+        accounts={accountsMeta}
+        onClose={() => setDetailEvent(null)}
+        onEdit={(evt) => {
+          setDetailEvent(null)
+          setEditEvent(evt)
+        }}
+        onDelete={(evt) => {
+          setDetailEvent(null)
+          setDeleteEvent(evt)
+        }}
+      />
+
+      <EditTransactionSheet
+        event={editEvent}
+        periods={mergedData?.periods ?? []}
+        onClose={() => setEditEvent(null)}
+        onSaved={refresh}
+      />
+
+      <DeleteTransactionSheet
+        event={deleteEvent}
+        onClose={() => setDeleteEvent(null)}
+        onDeleted={refresh}
+      />
+    </div>
   )
 }
