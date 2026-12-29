@@ -10,26 +10,26 @@
   "upload_source_maps": true,
   "vars": {
     "APP_NAME": "AzBudget",
-    "APP_ENV": "development"
+    "APP_ENV": "production"
   },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "azbudget-local",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "azbudget-db",
+      "database_id": "ef93e978-548b-46f5-af47-904f03b148e7",
       "migrations_dir": "migrations"
     }
   ],
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      "id": "00000000000000000000000000000000"
+      "id": "44511fae55f047d1a1776068274b4c61"
     }
   ],
   "r2_buckets": [
     {
       "binding": "BACKUPS",
-      "bucket_name": "azbudget-backups-local"
+      "bucket_name": "azbudget-backups"
     }
   ],
   "queues": {
