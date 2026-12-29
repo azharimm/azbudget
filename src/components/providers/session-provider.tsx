@@ -12,6 +12,7 @@ import {
 import { ApiClientError, apiFetch, SESSION_INVALID_EVENT } from '@/lib/api'
 import { postSyncBroadcast, subscribeSyncBroadcast } from '@/lib/broadcast'
 import { setLastActivePartition, wipeAllPartitions, wipeOtherPartitions } from '@/lib/idb'
+import { clearViewCache } from '@/lib/view-cache'
 import type { MeResponse } from '@/shared/auth'
 
 export type SessionStatus = 'loading' | 'authenticated' | 'anonymous'
@@ -82,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const applyAnonymous = useCallback((expired: boolean) => {
+    clearViewCache()
     setMe(null)
     setStatus('anonymous')
     setSessionExpired(expired)

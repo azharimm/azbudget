@@ -34,6 +34,7 @@ import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort } from '@/lib/format-date'
 import type { AccountCategory } from '@/lib/providers'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import { formatRupiah, formatRupiahSigned } from '@/shared/format'
 import type {
   AccountsWorkspace,
@@ -66,8 +67,10 @@ type ActiveSheet =
 export function AccountsPage() {
   const { me } = useSession()
   const { saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
-  const [workspace, setWorkspace] = useState<AccountsWorkspace | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [workspace, setWorkspace] = useState<AccountsWorkspace | null>(
+    () => getCachedView<AccountsWorkspace>('/api/accounts') ?? null,
+  )
+  const [loading, setLoading] = useState(() => !getCachedView('/api/accounts'))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const [tab, setTab] = useState<WealthTab>('rekening')
@@ -82,6 +85,7 @@ export function AccountsPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        setCachedView('/api/accounts', data)
         void saveSnapshot('accounts', data)
         setError(null)
         setLoading(false)

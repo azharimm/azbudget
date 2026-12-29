@@ -10,6 +10,7 @@ import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
 import { applyOutboxToBudget } from '@/lib/provisional'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import { formatRupiah, formatRupiahInput, parseRupiah } from '@/shared/format'
 import {
   freshOperationId,
@@ -66,9 +67,13 @@ export function useCatatWorkspace() {
     markOfflineFromNetworkError,
     discardOutboxItem,
   } = useSync()
-  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
-  const [historyEvents, setHistoryEvents] = useState<HistoryEventView[]>([])
-  const [loading, setLoading] = useState(true)
+  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(
+    () => getCachedView<BudgetWorkspace>('/api/budget') ?? null,
+  )
+  const [historyEvents, setHistoryEvents] = useState<HistoryEventView[]>(
+    () => getCachedView<HistoryResponse>('/api/history?limit=200')?.events ?? [],
+  )
+  const [loading, setLoading] = useState(() => !getCachedView('/api/budget'))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const refresh = useCallback(() => setTick((value) => value + 1), [])
@@ -82,9 +87,11 @@ export function useCatatWorkspace() {
       .then(([workspaceData, historyData]) => {
         if (!active) return
         setWorkspace(workspaceData)
+        setCachedView('/api/budget', workspaceData)
         void saveSnapshot('budget', workspaceData)
         if (historyData) {
           setHistoryEvents(historyData.events)
+          setCachedView('/api/history?limit=200', historyData)
           void saveSnapshot('history', historyData)
         }
         setError(null)

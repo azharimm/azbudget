@@ -20,6 +20,7 @@ import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import { formatRupiah, formatRupiahSigned } from '@/shared/format'
 import type { BudgetItemView, BudgetWorkspace } from '@/shared/phase3'
 
@@ -63,8 +64,11 @@ export function BudgetPage() {
   const [tab, setTab] = useState<BudgetTab>(
     search.tab === 'review' ? 'review' : search.tab === 'rencana' ? 'rencana' : 'pemakaian',
   )
-  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialUrl = month ? `/api/budget?month=${encodeURIComponent(month)}` : '/api/budget'
+  const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(
+    () => getCachedView<BudgetWorkspace>(initialUrl) ?? null,
+  )
+  const [loading, setLoading] = useState(() => !getCachedView(initialUrl))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const [sheet, setSheet] = useState<ActiveSheet>(null)
@@ -78,6 +82,7 @@ export function BudgetPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        setCachedView(url, data)
         if (!month) void saveSnapshot('budget', data)
         setError(null)
         setLoading(false)

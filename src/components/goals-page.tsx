@@ -13,6 +13,7 @@ import { useSync } from '@/components/providers/sync-provider'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort, formatMonthLabel, formatMonthShort } from '@/lib/format-date'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import { formatRupiah } from '@/shared/format'
 import type { BudgetWorkspace } from '@/shared/phase3'
 import type { GoalsWorkspace, GoalView } from '@/shared/phase4'
@@ -29,9 +30,13 @@ type GoalSheetState =
 
 export function GoalsPage() {
   const { saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError } = useSync()
-  const [workspace, setWorkspace] = useState<GoalsWorkspace | null>(null)
-  const [budgetWorkspace, setBudgetWorkspace] = useState<BudgetWorkspace | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [workspace, setWorkspace] = useState<GoalsWorkspace | null>(
+    () => getCachedView<GoalsWorkspace>('/api/goals') ?? null,
+  )
+  const [budgetWorkspace, setBudgetWorkspace] = useState<BudgetWorkspace | null>(
+    () => getCachedView<BudgetWorkspace>('/api/budget') ?? null,
+  )
+  const [loading, setLoading] = useState(() => !getCachedView('/api/goals'))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const [sheet, setSheet] = useState<GoalSheetState>(null)
@@ -47,7 +52,11 @@ export function GoalsPage() {
       .then(([data, budget]) => {
         if (!active) return
         setWorkspace(data)
-        if (budget) setBudgetWorkspace(budget)
+        setCachedView('/api/goals', data)
+        if (budget) {
+          setBudgetWorkspace(budget)
+          setCachedView('/api/budget', budget)
+        }
         void saveSnapshot('goals', data)
         setError(null)
         setLoading(false)

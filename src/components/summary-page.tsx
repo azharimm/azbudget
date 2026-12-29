@@ -12,6 +12,7 @@ import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
 import { applyOutboxToSummary } from '@/lib/provisional'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import { formatRupiah, formatRupiahSigned } from '@/shared/format'
 import type { BudgetItemView } from '@/shared/phase3'
 import type {
@@ -57,8 +58,11 @@ export function SummaryPage() {
   } = useSync()
 
   const [month, setMonth] = useState<string | null>(null)
-  const [workspace, setWorkspace] = useState<HouseholdSummaryView | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialUrl = '/api/summary'
+  const [workspace, setWorkspace] = useState<HouseholdSummaryView | null>(
+    () => getCachedView<HouseholdSummaryView>(initialUrl) ?? null,
+  )
+  const [loading, setLoading] = useState(() => !getCachedView(initialUrl))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
 
@@ -75,6 +79,7 @@ export function SummaryPage() {
       .then((data) => {
         if (!active) return
         setWorkspace(data)
+        setCachedView(url, data)
         if (!month) void saveSnapshot('summary', data)
         setError(null)
         setLoading(false)

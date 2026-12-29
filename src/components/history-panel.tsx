@@ -17,6 +17,7 @@ import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { formatDateShort, formatMonthLabel } from '@/lib/format-date'
 import { applyOutboxToHistory } from '@/lib/provisional'
+import { getCachedView, setCachedView } from '@/lib/view-cache'
 import type { AccountCategory } from '@/lib/providers'
 import { formatRupiah } from '@/shared/format'
 import type { HistoryEventView, HistoryResponse } from '@/shared/phase3'
@@ -102,9 +103,30 @@ export function HistoryPanel({
     budgetItemId: initialItemId ?? '',
     createdBy: '',
   })
-  const [data, setData] = useState<HistoryResponse | null>(null)
-  const [accountsMeta, setAccountsMeta] = useState<PickerAccount[]>([])
-  const [loading, setLoading] = useState(true)
+  const initialParams = new URLSearchParams()
+  if (initialMonth) initialParams.set('month', initialMonth)
+  if (initialItemId) initialParams.set('budgetItemId', initialItemId)
+  initialParams.set('limit', compact ? '6' : '200')
+  const initialHistoryUrl = `/api/history?${initialParams.toString()}`
+
+  const [data, setData] = useState<HistoryResponse | null>(
+    () => getCachedView<HistoryResponse>(initialHistoryUrl) ?? null,
+  )
+  const [accountsMeta, setAccountsMeta] = useState<PickerAccount[]>(() => {
+    const cachedAcc = getCachedView<AccountsWorkspace>('/api/accounts')
+    if (!cachedAcc) return []
+    return cachedAcc.accounts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      type: a.type,
+      providerId: a.providerId,
+      providerName: a.providerName,
+      balance: a.cachedBalance,
+      isDedicatedPocket: a.isDedicatedPocket,
+      status: a.status,
+    }))
+  })
+  const [loading, setLoading] = useState(() => !getCachedView(initialHistoryUrl))
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
 
@@ -136,14 +158,18 @@ export function HistoryPanel({
         filters.createdBy,
     )
 
+    const historyUrl = `/api/history?${params.toString()}`
+
     Promise.all([
-      apiFetch<HistoryResponse>(`/api/history?${params.toString()}`),
+      apiFetch<HistoryResponse>(historyUrl),
       apiFetch<AccountsWorkspace>('/api/accounts').catch(() => null),
     ])
       .then(([res, accData]) => {
         if (!active) return
         setData(res)
+        setCachedView(historyUrl, res)
         if (accData) {
+          setCachedView('/api/accounts', accData)
           setAccountsMeta(
             accData.accounts.map((a) => ({
               id: a.id,

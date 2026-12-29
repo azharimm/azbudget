@@ -134,10 +134,10 @@ export function AppMobileBottom({ onOpenCatat }: { onOpenCatat: () => void }) {
         type="button"
         className="fab"
         onClick={onOpenCatat}
+        aria-label="Catat"
         data-testid="mobile-fab-catat"
       >
         <Icon name="plus" />
-        <span>Catat</span>
       </button>
 
       <nav className="tabs" aria-label="Navigasi utama">
