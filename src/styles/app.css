@@ -87,8 +87,8 @@ button.row{width:100%;text-align:left}
 .tile{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:var(--r-md);background:var(--surface-2);color:var(--ink)}
 .tile.g{background:var(--primary-soft);color:var(--primary-ink)}.tile.a{background:var(--accent-soft);color:var(--accent-ink)}
 .tile.r{background:var(--bad-soft);color:var(--bad-ink)}.tile.w{background:var(--warn-soft);color:var(--warn-ink)}.tile.i{background:var(--info-soft);color:var(--info-ink)}
-.rt{font-weight:650;font-size:15px;line-height:1.35}
-.rs{font-size:var(--fs-sm);color:var(--muted);line-height:1.4;margin-top:2px}
+.rt{display:block;font-weight:650;font-size:15px;line-height:1.35}
+.rs{display:block;font-size:var(--fs-sm);color:var(--muted);line-height:1.4;margin-top:2px}
 .rr{text-align:right;flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .chev{color:var(--faint)}
 .av{width:36px;height:36px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--primary-soft);color:var(--primary-ink)}
