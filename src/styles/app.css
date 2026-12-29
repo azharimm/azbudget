@@ -57,8 +57,8 @@ a.row:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:var
 .meter.full i{background:linear-gradient(90deg,#F97316,var(--danger))}
 .meter.spark i{background:linear-gradient(90deg,#2DD4BF,var(--spark))}
 
-.stack{display:grid;gap:var(--s4)}
-.stack-sm{display:grid;gap:var(--s2)}
+.stack{display:grid;gap:var(--s4);align-content:start}
+.stack-sm{display:grid;gap:var(--s2);align-content:start}
 .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s4)}
 .cols-2{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s4)}
 .cols-4{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s3)}

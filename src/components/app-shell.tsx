@@ -47,7 +47,7 @@ export function AppChrome() {
         <Brand style={{ margin: '4px 4px 10px' }} />
         <Link className="btn primary side-cta" to="/catat">
           <Icon name="plus" />
-          <span>{t('+ Record', '+ Catat')}</span>
+          <span>{t('Record', 'Catat')}</span>
         </Link>
 
         {SIDEBAR_ITEMS.map((item) => (

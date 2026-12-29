@@ -57,7 +57,7 @@ export function SummarySamplePage() {
           </Link>
           <Link className="btn primary" to="/catat">
             <Icon name="plus" />
-            {t('+ Record', '+ Catat')}
+            {t('Record', 'Catat')}
           </Link>
         </div>
       </div>

@@ -21,25 +21,16 @@ import {
   type SummaryReportResult,
 } from '@/shared/phase3'
 
-type CatatMode = 'detail' | 'transfer' | 'summary_total' | 'summary_pocket'
+export type CatatMode = 'detail' | 'transfer'
 type DetailKind = 'expense' | 'income' | 'refund' | 'adjustment'
 
 function isCatatMode(value: string | null): value is CatatMode {
-  return (
-    value === 'detail' || value === 'transfer' || value === 'summary_total' || value === 'summary_pocket'
-  )
+  return value === 'detail' || value === 'transfer'
 }
 
-export function CatatPage() {
+export function useCatatWorkspace() {
   const { isOnline, outbox, saveSnapshot, loadSnapshot, snapshotsTick, markOfflineFromNetworkError, discardOutboxItem } =
     useSync()
-  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
-  const query = new URLSearchParams(searchStr)
-  const [queryItemId] = useState(() => query.get('item'))
-  const [mode, setMode] = useState<CatatMode | 'auto'>(() => {
-    const fromQuery = query.get('mode')
-    return isCatatMode(fromQuery) ? fromQuery : 'auto'
-  })
   const [workspace, setWorkspace] = useState<BudgetWorkspace | null>(null)
   const [historyEvents, setHistoryEvents] = useState<HistoryEventView[]>([])
   const [loading, setLoading] = useState(true)
@@ -87,6 +78,50 @@ export function CatatPage() {
       active = false
     }
   }, [loadSnapshot, markOfflineFromNetworkError, saveSnapshot, snapshotsTick, tick])
+
+  return {
+    isOnline,
+    outbox,
+    snapshotsTick,
+    discardOutboxItem,
+    workspace,
+    historyEvents,
+    loading,
+    error,
+    tick,
+    refresh,
+    setLoading,
+  }
+}
+
+export function CatatPage() {
+  const {
+    isOnline,
+    outbox,
+    snapshotsTick,
+    discardOutboxItem,
+    workspace,
+    historyEvents,
+    loading,
+    error,
+    tick,
+    refresh,
+    setLoading,
+  } = useCatatWorkspace()
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
+  const query = new URLSearchParams(searchStr)
+  const [queryItemId] = useState(() => query.get('item'))
+  const requestedMode = query.get('mode')
+  const [mode, setMode] = useState<CatatMode>(() => (isCatatMode(requestedMode) ? requestedMode : 'detail'))
+
+  useEffect(() => {
+    if (requestedMode === 'summary_total' || requestedMode === 'summary_pocket') {
+      const target = new URLSearchParams()
+      if (queryItemId) target.set('item', queryItemId)
+      target.set('mode', requestedMode)
+      window.location.replace(`/ringkas?${target.toString()}`)
+    }
+  }, [queryItemId, requestedMode])
 
   if (loading && !workspace) {
     return (
@@ -137,8 +172,6 @@ export function CatatPage() {
   }
 
   const viewWorkspace = applyOutboxToBudget(workspace, outbox)
-  const queryItem = queryItemId ? viewWorkspace.items.find((item) => item.id === queryItemId) ?? null : null
-  const effectiveMode: CatatMode = mode !== 'auto' ? mode : queryItem?.mode ?? 'detail'
   const period = viewWorkspace.period
   const closed = period?.status === 'closed'
   const noPeriod = !period
@@ -147,9 +180,9 @@ export function CatatPage() {
     <div data-testid="catat-page">
       <div className="topbar">
         <div>
-          <h1>Catat &amp; Pembaruan</h1>
+          <h1>Catat Transaksi</h1>
           <p className="topbar-sub">
-            Pilih transaksi detail, transfer rekening, atau pembaruan ringkas sesuai metode pos.
+            Catat transaksi detail atau transfer antar rekening.
           </p>
         </div>
         <div className="topbar-acts">
@@ -260,7 +293,7 @@ export function CatatPage() {
         <button
           type="button"
           className="pill"
-          aria-pressed={effectiveMode === 'detail'}
+          aria-pressed={mode === 'detail'}
           data-testid="mode-detail"
           onClick={() => setMode('detail')}
         >
@@ -270,78 +303,35 @@ export function CatatPage() {
         <button
           type="button"
           className="pill"
-          aria-pressed={effectiveMode === 'transfer'}
+          aria-pressed={mode === 'transfer'}
           data-testid="mode-transfer"
           onClick={() => setMode('transfer')}
         >
           <Icon name="arrow-left-right" size="sm" />
           Transfer
         </button>
-        <button
-          type="button"
-          className="pill"
-          aria-pressed={effectiveMode === 'summary_total'}
-          data-testid="mode-summary_total"
-          onClick={() => setMode('summary_total')}
-        >
-          <Icon name="sliders-horizontal" size="sm" />
-          Ringkas: Total pemakaian
-        </button>
-        <button
-          type="button"
-          className="pill"
-          aria-pressed={effectiveMode === 'summary_pocket'}
-          data-testid="mode-summary_pocket"
-          onClick={() => setMode('summary_pocket')}
-        >
-          <Icon name="wallet" size="sm" />
-          Ringkas: Sisa kantong
-        </button>
       </div>
 
-      {effectiveMode === 'detail' || effectiveMode === 'transfer' ? (
-        <section className="cols-2">
-          {effectiveMode === 'detail' ? (
-            <DetailEventForm
-              workspace={viewWorkspace}
-              historyEvents={historyEvents}
-              initialItemId={queryItemId}
-              closed={closed}
-              isOnline={isOnline}
-              onSaved={refresh}
-            />
-          ) : (
-            <TransferForm workspace={viewWorkspace} closed={closed} isOnline={isOnline} onSaved={refresh} />
-          )}
-          <HistoryPanel
-            key={`catat-history-${tick}-${snapshotsTick}`}
-            compact
-            initialItemId={effectiveMode === 'detail' ? queryItemId : null}
-            onChanged={refresh}
+      <section className="cols-2">
+        {mode === 'detail' ? (
+          <DetailEventForm
+            workspace={viewWorkspace}
+            historyEvents={historyEvents}
+            initialItemId={queryItemId}
+            closed={closed}
+            isOnline={isOnline}
+            onSaved={refresh}
           />
-        </section>
-      ) : (
-        <div className="stack">
-          {effectiveMode === 'summary_total' ? (
-            <SummaryTotalForm
-              workspace={viewWorkspace}
-              initialItemId={queryItemId}
-              closed={closed}
-              isOnline={isOnline}
-              onSaved={refresh}
-            />
-          ) : (
-            <SummaryPocketForm
-              workspace={viewWorkspace}
-              initialItemId={queryItemId}
-              closed={closed}
-              isOnline={isOnline}
-              onSaved={refresh}
-            />
-          )}
-          <HistoryPanel key={`catat-history-${tick}-${snapshotsTick}`} compact onChanged={refresh} />
-        </div>
-      )}
+        ) : (
+          <TransferForm workspace={viewWorkspace} closed={closed} isOnline={isOnline} onSaved={refresh} />
+        )}
+        <HistoryPanel
+          key={`catat-history-${tick}-${snapshotsTick}`}
+          compact
+          initialItemId={mode === 'detail' ? queryItemId : null}
+          onChanged={refresh}
+        />
+      </section>
     </div>
   )
 }
@@ -717,10 +707,6 @@ function DetailEventForm({
           />
         </div>
       </div>
-      <small className="muted">
-        Tanggal masa depan masuk draf terjadwal, bukan realisasi berjalan. Pengembalian belanja tidak dihitung
-        pemasukan baru.
-      </small>
       {error ? (
         <div className="banner danger" role="alert" data-testid="tx-error">
           <Icon name="alert-circle" />
@@ -1154,7 +1140,7 @@ function ConflictPanel({
   )
 }
 
-function SummaryTotalForm({
+export function SummaryTotalForm({
   workspace,
   initialItemId,
   closed,
@@ -1653,7 +1639,7 @@ function SummaryTotalInner({
   )
 }
 
-function SummaryPocketForm({
+export function SummaryPocketForm({
   workspace,
   initialItemId,
   closed,

@@ -337,12 +337,15 @@ export function BudgetPage() {
     <div data-testid="budget-page">
       <div className="topbar">
         <div>
-          <h1>
-            {t('Monthly Budget', 'Budget Bulanan')} ·{' '}
-            <span className="muted" style={{ fontWeight: 700 }} data-testid="budget-month-label">
-              {formatMonthLabel(currentMonth)}
-            </span>
-          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h1>
+              {t('Monthly Budget', 'Budget Bulanan')} ·{' '}
+              <span className="muted" style={{ fontWeight: 700 }} data-testid="budget-month-label">
+                {formatMonthLabel(currentMonth)}
+              </span>
+            </h1>
+            <SyncStatusChip timezone={workspace.household.timezone} testId="budget-sync-chip" />
+          </div>
           <p className="topbar-sub">
             {closed
               ? `Ditutup ${period?.closeCompleteness === 'incomplete' ? 'dengan data belum lengkap' : 'dengan data lengkap'}${
@@ -355,7 +358,6 @@ export function BudgetPage() {
           </p>
         </div>
         <div className="topbar-acts">
-          <SyncStatusChip timezone={workspace.household.timezone} testId="budget-sync-chip" />
           {closed ? (
             <span className="sync-chip danger" data-testid="budget-closed-chip">
               <Icon name="lock" />
@@ -1259,8 +1261,8 @@ function ItemCard({
     item.mode === 'detail'
       ? `/catat?item=${encodeURIComponent(item.id)}&mode=detail`
       : item.mode === 'summary_pocket'
-        ? `/catat?item=${encodeURIComponent(item.id)}&mode=summary_pocket`
-        : `/catat?item=${encodeURIComponent(item.id)}&mode=summary_total`
+        ? `/ringkas?item=${encodeURIComponent(item.id)}&mode=summary_pocket`
+        : `/ringkas?item=${encodeURIComponent(item.id)}&mode=summary_total`
   const actionLabel =
     item.mode === 'detail'
       ? 'Catat transaksi'

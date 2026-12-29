@@ -620,11 +620,12 @@ describe('Owner onboarding and real household summary', () => {
       expect(mainText).toContain('Data nyata dari ruang keluarga kamu')
 
       const links = page.locator('.side .slink')
-      expect(await links.count()).toBe(6)
+      expect(await links.count()).toBe(7)
       expect(await links.allTextContents()).toEqual([
         'Ringkasan',
         'Budget',
         'Catat & Riwayat',
+        'Laporan Ringkas',
         'Tujuan',
         'Rekening & Aset',
         'Pengaturan & Data',
@@ -1795,8 +1796,8 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
 
   test('S-04/AC-05/AC-06/AC-11/AC-12 cumulative total reports, mixed bank, duplicate submit and conflict resolution', async () => {
     await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
-      await page.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
-      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.goto(`${BASE}/ringkas?mode=summary_total`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="ringkas-page"]').waitFor({ timeout: 20_000 })
       await page.locator('[data-testid="summary-total-form"]').waitFor()
       const before = await loadWorkspace(page)
       const bankBefore = accountNamed(before, 'Bank Utama').cachedBalance
@@ -1885,7 +1886,7 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
       await waitForText(page.locator('[data-testid="summary-total-preview-realization"]'), 'Rp470.000')
       const pageB = await page.context().newPage()
       try {
-        await pageB.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+        await pageB.goto(`${BASE}/ringkas?mode=summary_total`, { waitUntil: 'networkidle' })
         await pageB.locator('[data-testid="summary-total-form"]').waitFor()
         await waitForText(
           pageB.locator('[data-testid="summary-total-preview-realization"]'),
@@ -1934,8 +1935,8 @@ describe('Phase 3 monthly budget, recording, summary and history flows', () => {
 
   test('S-04/AC-07/AC-09/AC-10/AC-13 pocket reports, negative block and backdated funding review flag', async () => {
     await withPage({ width: 1440, height: 900, storageState: storage }, async (page) => {
-      await page.goto(`${BASE}/catat?mode=summary_pocket`, { waitUntil: 'networkidle' })
-      await page.locator('[data-testid="catat-page"]').waitFor({ timeout: 20_000 })
+      await page.goto(`${BASE}/ringkas?mode=summary_pocket`, { waitUntil: 'networkidle' })
+      await page.locator('[data-testid="ringkas-page"]').waitFor({ timeout: 20_000 })
       await page.locator('[data-testid="summary-pocket-form"]').waitFor()
       expect(await page.locator('[data-testid="pocket-item"]').inputValue()).toBe(dapurId)
 
@@ -3707,9 +3708,9 @@ describe('Phase 6 PWA, offline queue, conflict resolution, backup export/import 
     await withPage(
       { width: 1440, height: 900, storageState: sixthStorage, allowOfflineConsole: true },
       async (page, context) => {
-      await page.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+      await page.goto(`${BASE}/ringkas?mode=summary_total`, { waitUntil: 'networkidle' })
       await page.locator('[data-testid="summary-total-form"]').waitFor({ timeout: 20_000 })
-      await waitForText(page.locator('[data-testid="catat-online-chip"]'), 'Tersinkron')
+      await waitForText(page.locator('[data-testid="ringkas-online-chip"]'), 'Tersinkron')
 
       // Device A goes offline and queues 880.000 at baseRevision 0.
       await context.setOffline(true)
@@ -3721,7 +3722,7 @@ describe('Phase 6 PWA, offline queue, conflict resolution, backup export/import 
 
       // Device B (partner) saves 850.000 online at baseRevision 0 -> server advances to v1.
       await withPage({ width: 1440, height: 900, storageState: seventhStorage }, async (partnerPage) => {
-        await partnerPage.goto(`${BASE}/catat?mode=summary_total`, { waitUntil: 'networkidle' })
+        await partnerPage.goto(`${BASE}/ringkas?mode=summary_total`, { waitUntil: 'networkidle' })
         await partnerPage.locator('[data-testid="summary-total-form"]').waitFor({ timeout: 20_000 })
         await partnerPage.locator('[data-testid="summary-total-amount"]').fill('850000')
         await partnerPage.locator('[data-testid="summary-total-save"]').click()
@@ -3942,6 +3943,7 @@ describe('Phase 7 hardening, AC-30 accessibility, 360px mobile & security header
         { pathName: '/', readySelector: '[data-testid="summary-page"]' },
         { pathName: '/budget', readySelector: '[data-testid="budget-page"]' },
         { pathName: '/catat', readySelector: '[data-testid="catat-page"]' },
+        { pathName: '/ringkas', readySelector: '[data-testid="ringkas-page"]' },
         { pathName: '/riwayat', readySelector: '[data-testid="history-panel"]' },
         { pathName: '/tujuan', readySelector: '[data-testid="goals-page"]' },
         { pathName: '/rekening', readySelector: '[data-testid="accounts-page"]' },

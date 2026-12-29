@@ -219,9 +219,9 @@ function ConflictCard({
             flexWrap: 'wrap',
           }}
         >
-          <small className="muted">Perlu angka gabungan baru? Buka halaman Catat.</small>
-          <Link className="btn" to="/catat">
-            Selesaikan di halaman Catat
+          <small className="muted">Perlu angka gabungan baru? Buka halaman Laporan Ringkas.</small>
+          <Link className="btn" to="/ringkas">
+            Selesaikan di Laporan Ringkas
           </Link>
         </div>
       )}

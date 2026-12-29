@@ -21,7 +21,7 @@ import appCss from '@/styles/index.css?url'
 
 const DEFAULT_TITLE = 'AzBudget — Ringkasan Keluarga'
 
-const APP_PATHS = new Set(['/budget', '/catat', '/riwayat', '/tujuan', '/rekening', '/pengaturan'])
+const APP_PATHS = new Set(['/budget', '/catat', '/ringkas', '/riwayat', '/tujuan', '/rekening', '/pengaturan'])
 
 export const Route = createRootRoute({
   head: () => ({

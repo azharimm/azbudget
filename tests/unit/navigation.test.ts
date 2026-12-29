@@ -7,11 +7,12 @@ const repo = path.resolve(import.meta.dir, '..', '..')
 const sprite = readFileSync(path.join(repo, 'public/icons/sprite.svg'), 'utf8')
 
 describe('navigation map', () => {
-  test('sidebar has the six mockup destinations in order', () => {
+  test('sidebar has the seven workspace destinations in order', () => {
     expect(SIDEBAR_ITEMS.map((item) => item.key)).toEqual([
       'ringkasan',
       'budget',
       'catat',
+      'ringkas',
       'tujuan',
       'rekening',
       'pengaturan',
@@ -20,6 +21,7 @@ describe('navigation map', () => {
       '/',
       '/budget',
       '/catat',
+      '/ringkas',
       '/tujuan',
       '/rekening',
       '/pengaturan',
@@ -53,6 +55,7 @@ describe('navigation map', () => {
     expect(activeNavKey('/budget')).toBe('budget')
     expect(activeNavKey('/budget/123')).toBe('budget')
     expect(activeNavKey('/catat')).toBe('catat')
+    expect(activeNavKey('/ringkas')).toBe('ringkas')
     expect(activeNavKey('/tujuan')).toBe('tujuan')
     expect(activeNavKey('/rekening')).toBe('rekening')
     expect(activeNavKey('/pengaturan')).toBe('pengaturan')

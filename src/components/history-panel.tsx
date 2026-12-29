@@ -237,7 +237,7 @@ export function HistoryPanel({
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input
           className="input"
           style={{ flex: '1 1 180px', minWidth: 160 }}

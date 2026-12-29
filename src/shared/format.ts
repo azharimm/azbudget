@@ -15,6 +15,17 @@ export function groupThousands(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
 
+/**
+ * Formats a numeric Rupiah text field while the user types (`700000` -> `700.000`).
+ * Strips non-digit characters and leading zeros while preserving a single `0`.
+ */
+export function formatRupiahInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '')
+  if (digits.length === 0) return ''
+  const normalized = digits.replace(/^0+(?=\d)/, '')
+  return groupThousands(normalized)
+}
+
 /** Formats integer Rupiah as `Rp1.500.000` or `-Rp100.000`. */
 export function formatRupiah(amount: number): string {
   assertSafeInteger(amount)

@@ -8,7 +8,7 @@ import { useToast } from '@/components/providers/toast-provider'
 import { apiFetch, copyText, errorMessage } from '@/lib/api'
 import { TIMEZONE_OPTIONS } from '@/lib/timezones'
 import { dateInTimeZone } from '@/shared/calendar'
-import { formatRupiah, parseRupiah } from '@/shared/format'
+import { formatRupiah, formatRupiahInput, parseRupiah } from '@/shared/format'
 import type {
   OnboardingInput,
   OnboardingResponse,
@@ -589,7 +589,6 @@ export function OnboardingPage() {
             <Field
               label={t('Period & timezone', 'Periode & zona waktu')}
               htmlFor="ob-tz"
-              hint="Periode bulanan mengikuti zona waktu ini."
             >
               <select
                 id="ob-tz"
@@ -687,7 +686,6 @@ export function OnboardingPage() {
           ) : null}
           <div className="stack">
             {accounts.map((account, index) => {
-              const parsedBalance = parseRupiah(account.openingBalance)
               return (
                 <div
                   key={account.key}
@@ -767,24 +765,20 @@ export function OnboardingPage() {
                     <Field
                       label="Saldo awal (Rp)"
                       htmlFor={`acc-balance-${account.key}`}
-                      hint={
-                        parsedBalance !== null && parsedBalance >= 0
-                          ? `Terbaca: ${formatRupiah(parsedBalance)}`
-                          : 'Contoh: 12500000 atau 12.500.000'
-                      }
                     >
                       <input
                         id={`acc-balance-${account.key}`}
                         className="input mono"
                         inputMode="numeric"
                         value={account.openingBalance}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const formatted = formatRupiahInput(event.target.value)
                           setAccounts((current) =>
                             current.map((item) =>
-                              item.key === account.key ? { ...item, openingBalance: event.target.value } : item,
+                              item.key === account.key ? { ...item, openingBalance: formatted } : item,
                             ),
                           )
-                        }
+                        }}
                       />
                     </Field>
                     <Field
@@ -957,25 +951,21 @@ export function OnboardingPage() {
                     <Field
                       label="Rencana nominal (Rp)"
                       htmlFor={`bud-amount-${item.key}`}
-                      hint={
-                        parseRupiah(item.plannedAmount) !== null && (parseRupiah(item.plannedAmount) ?? 0) >= 1
-                          ? `Terbaca: ${formatRupiah(parseRupiah(item.plannedAmount) ?? 0)}`
-                          : 'Wajib lebih dari 0'
-                      }
                     >
                       <input
                         id={`bud-amount-${item.key}`}
                         className="input mono"
                         inputMode="numeric"
                         value={item.plannedAmount}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const formatted = formatRupiahInput(event.target.value)
                           setBudgetItems((current) =>
                             current.map((row) =>
-                              row.key === item.key ? { ...row, plannedAmount: event.target.value } : row,
+                              row.key === item.key ? { ...row, plannedAmount: formatted } : row,
                             ),
                           )
-                        }
-                        placeholder="1500000"
+                        }}
+                        placeholder="1.500.000"
                       />
                     </Field>
                     {item.kind === 'goal_deposit' ? (
@@ -1205,20 +1195,20 @@ export function OnboardingPage() {
                     <Field
                       label="Alokasi awal saat ini (Rp)"
                       htmlFor={`goal-alloc-${goal.key}`}
-                      hint="Total alokasi tidak boleh melebihi saldo rekening penyimpan."
                     >
                       <input
                         id={`goal-alloc-${goal.key}`}
                         className="input mono"
                         inputMode="numeric"
                         value={goal.initialAllocation}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const formatted = formatRupiahInput(event.target.value)
                           setGoals((current) =>
                             current.map((row) =>
-                              row.key === goal.key ? { ...row, initialAllocation: event.target.value } : row,
+                              row.key === goal.key ? { ...row, initialAllocation: formatted } : row,
                             ),
                           )
-                        }
+                        }}
                         placeholder="0"
                       />
                     </Field>
