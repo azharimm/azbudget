@@ -1,11 +1,10 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
-import { GoogleSignInButton } from '@/components/public-nav'
-import { useLocale } from '@/components/providers/locale-provider'
+import { Illustration, type IllustrationName } from '@/components/illustration'
 import { useSession } from '@/components/providers/session-provider'
+import { GoogleSignInButton } from '@/components/public-nav'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
-import { initialsOf } from '@/lib/people'
 import type { InvitationPreviewResponse } from '@/shared/auth'
 
 type PreviewState =
@@ -14,7 +13,7 @@ type PreviewState =
   | { status: 'error'; code: string; message: string }
 
 interface InviteErrorCopy {
-  icon: string
+  illustration: IllustrationName
   title: string
   body: string
 }
@@ -22,44 +21,34 @@ interface InviteErrorCopy {
 function inviteErrorCopy(code: string, message: string): InviteErrorCopy {
   switch (code) {
     case 'INVITE_EXPIRED':
-      return {
-        icon: 'clock',
-        title: 'Undangan sudah kedaluwarsa',
-        body: 'Masa berlaku tautan ini sudah habis. Minta pembuat ruang membuat tautan undangan baru.',
-      }
     case 'INVITE_USED':
-      return {
-        icon: 'check',
-        title: 'Undangan sudah pernah dipakai',
-        body: 'Tautan undangan ini hanya berlaku sekali. Minta pembuat ruang membuat tautan baru bila masih ada slot anggota.',
-      }
     case 'INVITE_REVOKED':
       return {
-        icon: 'ban',
-        title: 'Undangan sudah dicabut',
-        body: 'Pembuat ruang sudah menarik tautan undangan ini. Hubungi pembuat ruang untuk mendapatkan tautan baru.',
+        illustration: 'mailbad',
+        title: 'Undangan sudah tidak berlaku',
+        body: 'Undangan ini sudah kedaluwarsa, dicabut, atau pernah dipakai. Minta pengundang membuat undangan baru.',
       }
     case 'HOUSEHOLD_FULL':
       return {
-        icon: 'users',
-        title: 'Ruang keluarga sudah penuh',
-        body: 'Ruang ini sudah memiliki dua anggota aktif. Undangan tidak dapat diterima lagi.',
+        illustration: 'mailbad',
+        title: 'Ruang ini sudah penuh',
+        body: 'Satu ruang keluarga hanya untuk maksimal 2 anggota.',
       }
     case 'RATE_LIMITED':
       return {
-        icon: 'clock',
+        illustration: 'mailbad',
         title: 'Terlalu banyak percobaan',
         body: 'Tunggu sebentar lalu muat ulang halaman ini untuk mencoba lagi.',
       }
     case 'NOT_FOUND':
       return {
-        icon: 'link',
+        illustration: 'mailbad',
         title: 'Undangan tidak ditemukan',
         body: 'Tautan undangan tidak valid atau sudah tidak tersedia. Periksa kembali tautan dari pembuat ruang.',
       }
     default:
       return {
-        icon: 'alert-circle',
+        illustration: 'mailbad',
         title: 'Undangan tidak dapat dibuka',
         body: code === 'VALIDATION_ERROR' ? 'Tautan undangan tidak valid.' : message,
       }
@@ -75,17 +64,16 @@ function previewErrorState(error: unknown): PreviewState {
 }
 
 const ACCEPT_ERROR_OVERRIDES: Partial<Record<string, string>> = {
-  FORBIDDEN: 'Undangan ini ditujukan untuk alamat email lain. Masuk dengan akun Google yang diundang.',
+  FORBIDDEN: 'Undangan ini ditujukan untuk akun lain. Masuk dengan akun Google yang diundang.',
   CONFLICT:
     'Akun ini sudah tergabung di ruang keluarga lain. Satu akun hanya bisa berada di satu ruang aktif.',
-  INVITE_EXPIRED: 'Undangan sudah kedaluwarsa. Minta pembuat ruang membuat tautan baru.',
+  INVITE_EXPIRED: 'Undangan sudah kedaluwarsa. Minta pengundang membuat undangan baru.',
   INVITE_USED: 'Undangan ini sudah pernah dipakai.',
-  INVITE_REVOKED: 'Undangan ini sudah dicabut oleh pembuat ruang.',
+  INVITE_REVOKED: 'Undangan ini sudah dicabut oleh pengundang.',
   HOUSEHOLD_FULL: 'Ruang keluarga sudah memiliki dua anggota aktif.',
 }
 
 export function InvitePage({ token }: { token: string }) {
-  const { t } = useLocale()
   const { status, me, refresh } = useSession()
   const navigate = useNavigate()
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
@@ -138,7 +126,12 @@ export function InvitePage({ token }: { token: string }) {
       await navigate({ to: '/', replace: true })
     } catch (error) {
       const code = error instanceof ApiClientError ? error.code : 'INTERNAL_ERROR'
-      if (code === 'INVITE_EXPIRED' || code === 'INVITE_USED' || code === 'INVITE_REVOKED' || code === 'HOUSEHOLD_FULL') {
+      if (
+        code === 'INVITE_EXPIRED' ||
+        code === 'INVITE_USED' ||
+        code === 'INVITE_REVOKED' ||
+        code === 'HOUSEHOLD_FULL'
+      ) {
         const copy = inviteErrorCopy(code, errorMessage(error))
         setPreview({ status: 'error', code, message: copy.body })
       } else {
@@ -148,245 +141,201 @@ export function InvitePage({ token }: { token: string }) {
     }
   }
 
+  const header = (
+    <header className="top sub">
+      <Link className="ib" to="/" aria-label="Kembali">
+        <Icon name="arrow-left" />
+      </Link>
+      <h1>{preview.status === 'error' ? 'Undangan' : 'Terima undangan'}</h1>
+    </header>
+  )
+
   if (preview.status === 'loading') {
     return (
-      <section className="card pad" style={{ maxWidth: 560, margin: '0 auto' }}>
-        <div className="stack">
-          <span className="eyebrow">
-            <Icon name="users" size="sm" />
-            {t('Private one-time invite', 'Undangan privat 1x pakai')}
-          </span>
-          <h1 style={{ fontSize: 'var(--fs-2xl)' }}>
-            {t('Checking invitation...', 'Memeriksa undangan...')}
-          </h1>
-          <div className="stack-sm" style={{ width: '100%' }}>
-            <div className="sk" style={{ height: 18, width: '70%' }} />
-            <div className="sk" style={{ height: 14, width: '50%' }} />
-          </div>
+      <div className="narrow">
+        <div className="app">
+          {header}
+          <main id="main" tabIndex={-1}>
+            <div className="col" aria-busy="true" aria-label="Memuat">
+              <div className="col" style={{ alignItems: 'center' }}>
+                <span className="sk" style={{ width: 160, height: 110, borderRadius: 24 }} />
+                <span className="sk" style={{ width: 220, height: 24, borderRadius: 8 }} />
+                <span className="sk" style={{ width: 280, height: 14, borderRadius: 6 }} />
+              </div>
+              <div className="card">
+                <div className="hrow">
+                  <span className="sk" style={{ width: 110, height: 14 }} />
+                  <span className="sk" style={{ width: 90, height: 14 }} />
+                </div>
+                <div className="hrow">
+                  <span className="sk" style={{ width: 110, height: 14 }} />
+                  <span className="sk" style={{ width: 90, height: 14 }} />
+                </div>
+                <div className="hrow">
+                  <span className="sk" style={{ width: 110, height: 14 }} />
+                  <span className="sk" style={{ width: 90, height: 14 }} />
+                </div>
+              </div>
+              <span className="sr" role="status">
+                Memuat data…
+              </span>
+            </div>
+          </main>
         </div>
-      </section>
+      </div>
     )
   }
 
   if (preview.status === 'error') {
     const copy = inviteErrorCopy(preview.code, preview.message)
     return (
-      <section className="card pad stack" style={{ maxWidth: 560, margin: '0 auto' }} data-testid="invite-error">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div
-            className="thumb-lg"
-            style={{
-              background: 'var(--danger-soft)',
-              color: 'var(--danger)',
-              width: 48,
-              height: 48,
-              borderRadius: 14,
-              display: 'grid',
-              placeItems: 'center',
-            }}
-          >
-            <Icon name={copy.icon} size="lg" />
-          </div>
-          <div>
-            <span className="eyebrow">
-              <Icon name="users" size="sm" />
-              {t('Private one-time invite', 'Undangan privat 1x pakai')}
-            </span>
-            <h1 style={{ fontSize: 'var(--fs-2xl)', marginTop: 6 }} data-testid="invite-error-title">
-              {copy.title}
-            </h1>
-          </div>
+      <div className="narrow">
+        <div className="app">
+          {header}
+          <main id="main" tabIndex={-1}>
+            <div className="state" data-testid="invite-error">
+              <Illustration name={copy.illustration} />
+              <h2 data-testid="invite-error-title">{copy.title}</h2>
+              <p>{copy.body}</p>
+              <div className="acts">
+                {preview.code === 'RATE_LIMITED' ? (
+                  <button type="button" className="btn" onClick={() => void retryPreview()}>
+                    <Icon name="refresh-cw" />
+                    <span>Coba lagi</span>
+                  </button>
+                ) : null}
+                <Link className="btn ghost" to="/">
+                  Kembali
+                </Link>
+              </div>
+            </div>
+          </main>
         </div>
-        <p className="muted">{copy.body}</p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          {preview.code === 'RATE_LIMITED' ? (
-            <button type="button" className="btn" onClick={() => void retryPreview()}>
-              <Icon name="refresh-cw" />
-              {t('Try again', 'Coba lagi')}
-            </button>
-          ) : null}
-          <Link className="btn primary" to="/">
-            <Icon name="house" />
-            {t('Back to landing', 'Kembali ke beranda')}
-          </Link>
-        </div>
-      </section>
+      </div>
     )
   }
 
   const { preview: invite } = preview
   const expiresLabel =
-    invite.expiresInHours > 0
-      ? t(`Expires in ${invite.expiresInHours} hours`, `Kedaluwarsa dalam ${invite.expiresInHours} jam`)
-      : t('Expires soon', 'Segera kedaluwarsa')
+    invite.expiresInHours > 0 ? `Berlaku ${invite.expiresInHours} jam` : 'Segera kedaluwarsa'
   const membership = status === 'authenticated' ? (me?.membership ?? null) : null
-  const alreadyInThisSpace =
-    membership !== null && membership.household.name === invite.householdName
+  const alreadyInThisSpace = membership !== null && membership.household.name === invite.householdName
   const inAnotherSpace = membership !== null && !alreadyInThisSpace
 
   return (
-    <section className="card pad" style={{ maxWidth: 560, margin: '0 auto' }} data-testid="invite-card">
-      <div className="stack">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <span className="eyebrow">
-            <Icon name="users" size="sm" />
-            {t('Private one-time invite', 'Undangan privat 1x pakai')}
-          </span>
-          <span className="badge warn">
-            <Icon name="clock" size="sm" />
-            {expiresLabel}
-          </span>
-        </div>
-        <div>
-          <h1 data-testid="invite-heading">
-            {t(`Join "${invite.householdName}"?`, `Gabung ke ruang "${invite.householdName}"?`)}
-          </h1>
-          <p className="muted" style={{ marginTop: 6 }}>
-            {t(
-              `Invited by ${invite.inviterName} (${invite.inviterEmail}) · Timezone: ${invite.timezone} · Currency: ${invite.currency === 'IDR' ? 'IDR (Rp)' : invite.currency}.`,
-              `Diundang oleh ${invite.inviterName} (${invite.inviterEmail}) · Zona waktu: ${invite.timezone} · Mata uang: ${invite.currency === 'IDR' ? 'Rupiah (Rp)' : invite.currency}.`,
-            )}
-          </p>
-        </div>
-
-        <div className="banner info">
-          <Icon name="info" />
-          <div>
-            <b>{t('What becomes visible after joining', 'Yang terlihat setelah bergabung')}</b>
-            <p className="muted" style={{ fontSize: 13 }}>
-              {t(
-                'All budgets, accounts, transactions, summary updates, and goals inside this 2-member space are visible to both members. Private hidden accounts are outside MVP.',
-                'Seluruh budget, rekening, transaksi, pembaruan ringkas, dan tujuan di ruang maksimal 2 anggota ini terlihat oleh keduanya. Rekening tersembunyi per anggota di luar MVP.',
-              )}
+    <div className="narrow">
+      <div className="app">
+        {header}
+        <main id="main" tabIndex={-1} data-testid="invite-card">
+          <div className="state compact">
+            <Illustration name="mailok" />
+            <h2 data-testid="invite-heading">{invite.householdName}</h2>
+            <p>
+              {invite.inviterName} mengundangmu bergabung ke ruang keluarga ini. Data keuangan baru
+              terlihat setelah kamu menerima undangan.
             </p>
           </div>
-        </div>
 
-        {status === 'loading' ? (
-          <div className="card" style={{ padding: 14, background: 'var(--card-2)' }}>
-            <div className="sk" style={{ height: 16, width: '55%' }} />
+          <div className="card">
+            <div className="kvs">
+              <div className="kv">
+                <span className="k">Diundang oleh</span>
+                <span className="v t">{invite.inviterEmail}</span>
+              </div>
+              {status === 'authenticated' && me ? (
+                <div className="kv">
+                  <span className="k">Kamu masuk sebagai</span>
+                  <span className="v t">{me.user.email}</span>
+                </div>
+              ) : null}
+              <div className="kv">
+                <span className="k">Masa berlaku</span>
+                <span className="v t">{expiresLabel}</span>
+              </div>
+              <div className="kv">
+                <span className="k">Zona waktu</span>
+                <span className="v t">{invite.timezone}</span>
+              </div>
+            </div>
           </div>
-        ) : null}
 
-        {status === 'anonymous' ? (
-          <>
-            <div className="card" style={{ padding: 14, background: 'var(--card-2)', display: 'grid', gap: 8 }}>
-              <b>{t('Sign in first to accept', 'Masuk dulu untuk menerima undangan')}</b>
-              <small className="muted">
-                {t(
-                  'The link alone does not open any data. Sign in with Google, then accept the invitation with this account.',
-                  'Tautan saja tidak membuka data apa pun. Masuk dengan Google, lalu terima undangan memakai akun tersebut.',
-                )}
-              </small>
-              <div>
-                <GoogleSignInButton next={`/invite/${encodeURIComponent(token)}`} />
+          <p className="note">
+            <Icon name="eye" size="s" />
+            <span>
+              Semua data di ruang ini terlihat oleh kedua anggota, dan keduanya bisa mengelola
+              budget serta catatan.
+            </span>
+          </p>
+
+          {alreadyInThisSpace ? (
+            <div className="ban g" role="status">
+              <Icon name="circle-check" />
+              <div className="grow">
+                <b>Kamu sudah menjadi anggota ruang ini</b>
+                <p>Buka Ringkasan untuk melanjutkan.</p>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <Link className="btn ghost" to="/">
-                {t('Decline', 'Tolak')}
+          ) : null}
+
+          {inAnotherSpace ? (
+            <div className="ban w" role="status">
+              <Icon name="triangle-alert" />
+              <div className="grow">
+                <b>Akun ini sudah tergabung di ruang lain</b>
+                <p>
+                  Satu akun hanya bisa aktif di satu ruang keluarga. Masuk dengan akun Google yang
+                  diundang untuk menerima.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {acceptError ? (
+            <div className="ban r" role="alert">
+              <Icon name="circle-alert" />
+              <div className="grow">
+                <b>Undangan belum bisa diterima</b>
+                <p>{acceptError}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {status === 'anonymous' ? (
+            <div className="col" style={{ gap: 10 }}>
+              <GoogleSignInButton next={`/invite/${encodeURIComponent(token)}`} />
+            </div>
+          ) : null}
+        </main>
+
+        <footer className="dock stack">
+          {status === 'authenticated' && me ? (
+            alreadyInThisSpace ? (
+              <Link className="btn" to="/">
+                Buka Ringkasan
               </Link>
-            </div>
-          </>
-        ) : null}
-
-        {status === 'authenticated' && me ? (
-          <>
-            <div className="card" style={{ padding: 14, background: 'var(--card-2)' }}>
-              <small className="muted">{t('Signed-in account', 'Akun yang akan masuk')}</small>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
-                <span className="avatar">{initialsOf(me.user.name)}</span>
-                <div style={{ minWidth: 0 }}>
-                  <b>{me.user.name}</b>
-                  <small className="muted mono" style={{ display: 'block', overflowWrap: 'anywhere' }}>
-                    {me.user.email}
-                  </small>
-                </div>
-              </div>
-            </div>
-
-            {alreadyInThisSpace ? (
-              <div className="banner ok">
-                <Icon name="check" />
-                <div>
-                  <b>{t('You are already a member of this space', 'Kamu sudah menjadi anggota ruang ini')}</b>
-                  <p className="muted" style={{ fontSize: 13 }}>
-                    {t('Open the household summary to continue.', 'Buka ringkasan keluarga untuk melanjutkan.')}
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {inAnotherSpace ? (
-              <div className="banner warn">
-                <Icon name="triangle-alert" />
-                <div>
-                  <b>{t('This account already has an active space', 'Akun ini sudah tergabung di ruang keluarga lain')}</b>
-                  <p className="muted" style={{ fontSize: 13 }}>
-                    {t(
-                      'One account can only belong to one active household. Sign out and sign in with the invited Google account to accept.',
-                      'Satu akun hanya bisa berada di satu ruang aktif. Keluar lalu masuk dengan akun Google yang diundang untuk menerima.',
-                    )}
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {acceptError ? (
-              <div className="banner danger" role="alert">
-                <Icon name="alert-circle" />
-                <div>{acceptError}</div>
-              </div>
-            ) : null}
-
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {alreadyInThisSpace ? (
-                <Link className="btn primary" to="/">
-                  <Icon name="layout-dashboard" />
-                  {t('Open household summary', 'Buka Ringkasan Keluarga')}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleAccept()}
+                  disabled={accepting}
+                  data-testid="accept-invite"
+                >
+                  {accepting ? 'Bergabung…' : 'Terima undangan'}
+                </button>
+                <Link className="btn ghost" to="/">
+                  Tolak
                 </Link>
-              ) : inAnotherSpace ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => void navigate({ to: '/', replace: true })}
-                  >
-                    {t('Open my space', 'Buka ruang saya')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => void handleAccept()}
-                    disabled={accepting}
-                  >
-                    <Icon name="check" />
-                    {t('Try accepting anyway', 'Tetap coba terima')}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <Link className="btn ghost" to="/">
-                    {t('Decline', 'Tolak')}
-                  </Link>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => void handleAccept()}
-                    disabled={accepting}
-                    data-testid="accept-invite"
-                  >
-                    <Icon name="check" />
-                    {accepting
-                      ? t('Joining...', 'Bergabung...')
-                      : t('Accept & open family space', 'Terima & buka ruang keluarga')}
-                  </button>
-                </>
-              )}
-            </div>
-          </>
-        ) : null}
+              </>
+            )
+          ) : (
+            <Link className="btn ghost" to="/">
+              Tolak
+            </Link>
+          )}
+        </footer>
       </div>
-    </section>
+    </div>
   )
 }

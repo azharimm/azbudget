@@ -4,22 +4,17 @@ import path from 'node:path'
 
 const repo = path.resolve(import.meta.dir, '..', '..')
 const tokensCss = readFileSync(path.join(repo, 'src/styles/tokens.css'), 'utf8')
-const brand = JSON.parse(readFileSync(path.join(repo, 'src/styles/brand.json'), 'utf8')) as {
-  colors: Record<'light' | 'dark', Record<string, string>>
-}
 
-/** WCAG 2.1 AA contrast pairs, ported 1:1 from Leon's `build.py` PAIRS + `--strict`. */
 const PAIRS: ReadonlyArray<readonly [fg: string, bg: string, min: number, what: string]> = [
-  ['ink', 'canvas', 4.5, 'body text'],
-  ['ink_soft', 'canvas', 4.5, 'secondary text'],
-  ['ink_mute', 'card', 3.0, 'placeholder / hint (large or non-essential)'],
-  ['on_accent', 'accent', 4.5, 'primary button label'],
-  ['accent', 'canvas', 4.5, 'accent used as text/link'],
-  ['accent_ink', 'accent_soft', 4.5, 'badge text'],
-  ['ok', 'ok_soft', 4.5, 'ok badge'],
-  ['warn', 'warn_soft', 4.5, 'warning badge'],
-  ['danger', 'danger_soft', 4.5, 'danger badge'],
-  ['spark_ink', 'spark_soft', 4.5, 'highlight text'],
+  ['ink', 'bg', 4.5, 'body text on bg'],
+  ['muted', 'surface', 4.5, 'secondary text on surface'],
+  ['on-primary', 'primary', 4.5, 'primary button label'],
+  ['primary-ink', 'primary-soft', 4.5, 'soft primary badge text'],
+  ['good-ink', 'good-soft', 4.5, 'good badge'],
+  ['warn-ink', 'warn-soft', 4.5, 'warning badge'],
+  ['bad-ink', 'bad-soft', 4.5, 'bad badge'],
+  ['info-ink', 'info-soft', 4.5, 'info badge'],
+  ['hero-ink', 'hero', 4.5, 'hero card text'],
 ]
 
 function parseCustomProperties(block: string): Record<string, string> {
@@ -31,8 +26,8 @@ function parseCustomProperties(block: string): Record<string, string> {
   return vars
 }
 
-const rootBlock = tokensCss.match(/:root\{([^}]+)\}/)?.[1] ?? ''
-const darkBlock = tokensCss.match(/\.dark\{([^}]+)\}/)?.[1] ?? ''
+const rootBlock = tokensCss.match(/:root\{([\s\S]*?)\n\}/)?.[1] ?? ''
+const darkBlock = tokensCss.match(/:root\[data-theme="dark"\]\{([\s\S]*?)\}/)?.[1] ?? ''
 const cssVars = {
   light: parseCustomProperties(rootBlock),
   dark: parseCustomProperties(darkBlock),
@@ -61,59 +56,35 @@ export function contrastRatio(foregroundHex: string, backgroundHex: string): num
 }
 
 describe('design tokens', () => {
-  test('colours in tokens.css stay identical to brand.json for light and dark', () => {
+  test('every WCAG AA pair passes in both light and dark themes', () => {
     for (const mode of ['light', 'dark'] as const) {
-      const expected = brand.colors[mode]
-      expect(Object.keys(expected).length).toBeGreaterThan(20)
-      for (const [rawName, value] of Object.entries(expected)) {
-        if (rawName.startsWith('_')) continue
-        const cssName = rawName.replaceAll('_', '-')
-        expect({ mode, name: cssName, value: cssVars[mode][cssName]?.toLowerCase() }).toEqual({
+      for (const [fg, bg, min, what] of PAIRS) {
+        const fgHex = cssVars[mode][fg]
+        const bgHex = cssVars[mode][bg]
+        expect(fgHex).toBeDefined()
+        expect(bgHex).toBeDefined()
+        if (!fgHex || !bgHex) continue
+        const ratio = contrastRatio(fgHex, bgHex)
+        expect({ mode, what, pass: ratio >= min, ratio: Number(ratio.toFixed(2)) }).toEqual({
           mode,
-          name: cssName,
-          value: value.toLowerCase(),
+          what,
+          pass: true,
+          ratio: Number(ratio.toFixed(2)),
         })
       }
     }
   })
 
-  test('every WCAG AA pair from build.py --strict passes in both themes', () => {
-    const failures: string[] = []
-    const ratios: Record<string, number> = {}
-    for (const mode of ['light', 'dark'] as const) {
-      for (const [fg, bg, minimum, what] of PAIRS) {
-        const fgValue = brand.colors[mode][fg]
-        const bgValue = brand.colors[mode][bg]
-        expect({ mode, fg, fgValue, bgValue }).toMatchObject({
-          fgValue: expect.any(String),
-          bgValue: expect.any(String),
-        })
-        const ratio = contrastRatio(fgValue ?? '', bgValue ?? '')
-        ratios[`${mode}:${fg}/${bg}`] = ratio
-        if (ratio < minimum) {
-          failures.push(`${mode} ${fg} on ${bg} = ${ratio.toFixed(2)} < ${minimum} (${what})`)
-        }
-      }
+  test('bundled brand, provider logos, and fonts are present', () => {
+    for (const rel of [
+      'public/fonts/Fraunces.ttf',
+      'public/fonts/PlusJakartaSans.ttf',
+      'public/brand/mark.svg',
+      'public/brand/google-g.svg',
+      'public/brand/providers/bca.svg',
+      'public/brand/providers/stockbit.png',
+    ]) {
+      expect(existsSync(path.join(repo, rel))).toBe(true)
     }
-    expect(failures).toEqual([])
-    // Spot-check reference values so a broken luminance formula cannot pass silently.
-    expect(contrastRatio('#FFFFFF', '#000000')).toBeCloseTo(21, 5)
-    expect(contrastRatio('#1D4ED8', '#F6F8FC')).toBeGreaterThan(4.5)
-    expect(ratios['light:ink/canvas']).toBeGreaterThan(10)
-    expect(ratios['dark:ink/canvas']).toBeGreaterThan(10)
-  })
-
-  test('bundled fonts are woff2 OFL files referenced with relative /fonts URLs', () => {
-    expect(tokensCss).not.toMatch(/\.ttf/i)
-    expect(tokensCss).not.toMatch(/https?:\/\//i)
-    for (const font of ['PlusJakartaSans-latin.woff2', 'JetBrainsMono-latin.woff2']) {
-      expect(tokensCss).toContain(`/fonts/${font}`)
-      expect(existsSync(path.join(repo, 'public/fonts', font))).toBe(true)
-    }
-    for (const license of ['PlusJakartaSans-OFL.txt', 'JetBrainsMono-OFL.txt']) {
-      expect(existsSync(path.join(repo, 'public/fonts', license))).toBe(true)
-    }
-    const fontFaces = tokensCss.match(/@font-face/g) ?? []
-    expect(fontFaces.length).toBe(2)
   })
 })

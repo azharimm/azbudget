@@ -1,57 +1,63 @@
-export type NavKey = 'ringkasan' | 'budget' | 'catat' | 'ringkas' | 'tujuan' | 'rekening' | 'pengaturan'
+export type NavKey =
+  | 'ringkasan'
+  | 'budget'
+  | 'tujuan'
+  | 'rekening'
+  | 'transaksi'
+  | 'review'
+  | 'sinkron'
+  | 'riwayat'
+  | 'pengaturan'
 
-export type NavPath = '/' | '/budget' | '/catat' | '/ringkas' | '/tujuan' | '/rekening' | '/pengaturan'
+export type NavPath =
+  | '/'
+  | '/budget'
+  | '/tujuan'
+  | '/rekening'
+  | '/riwayat'
+  | '/pengaturan'
 
 export interface NavItem {
   key: NavKey
   to: NavPath
   icon: string
-  labelEn: string
-  labelId: string
-  mobileLabelEn?: string
-  mobileLabelId?: string
+  label: string
 }
 
-export const SIDEBAR_ITEMS: readonly NavItem[] = [
-  { key: 'ringkasan', to: '/', icon: 'layout-dashboard', labelEn: 'Summary', labelId: 'Ringkasan' },
-  { key: 'budget', to: '/budget', icon: 'sliders-horizontal', labelEn: 'Budget', labelId: 'Budget' },
-  { key: 'catat', to: '/catat', icon: 'receipt', labelEn: 'Record & History', labelId: 'Catat & Riwayat' },
-  { key: 'ringkas', to: '/ringkas', icon: 'file-text', labelEn: 'Summary Reports', labelId: 'Laporan Ringkas' },
-  { key: 'tujuan', to: '/tujuan', icon: 'target', labelEn: 'Goals', labelId: 'Tujuan' },
-  { key: 'rekening', to: '/rekening', icon: 'wallet', labelEn: 'Accounts & Assets', labelId: 'Rekening & Aset' },
-  { key: 'pengaturan', to: '/pengaturan', icon: 'settings', labelEn: 'Settings & Data', labelId: 'Pengaturan & Data' },
+/** 4 main tabs matching `azbudget-design` (`TABS`). */
+export const MAIN_TABS: readonly NavItem[] = [
+  { key: 'ringkasan', to: '/', icon: 'house', label: 'Ringkasan' },
+  { key: 'budget', to: '/budget', icon: 'chart-pie', label: 'Budget' },
+  { key: 'tujuan', to: '/tujuan', icon: 'target', label: 'Tujuan' },
+  { key: 'rekening', to: '/rekening', icon: 'wallet', label: 'Rekening & Aset' },
 ]
 
-/** Five mobile bottom slots: Summary, Budget, + Record (centre FAB), Goals, Accounts. */
-export const BOTTOM_ITEMS: readonly NavItem[] = [
-  { key: 'ringkasan', to: '/', icon: 'layout-dashboard', labelEn: 'Summary', labelId: 'Ringkasan' },
-  { key: 'budget', to: '/budget', icon: 'sliders-horizontal', labelEn: 'Budget', labelId: 'Budget' },
-  {
-    key: 'catat',
-    to: '/catat',
-    icon: 'plus',
-    labelEn: 'Record',
-    labelId: 'Catat',
-    mobileLabelEn: 'Record',
-    mobileLabelId: 'Catat',
-  },
-  { key: 'tujuan', to: '/tujuan', icon: 'target', labelEn: 'Goals', labelId: 'Tujuan' },
-  {
-    key: 'rekening',
-    to: '/rekening',
-    icon: 'wallet',
-    labelEn: 'Accounts',
-    labelId: 'Rekening',
-    mobileLabelEn: 'Accounts',
-    mobileLabelId: 'Rekening',
-  },
+/** Secondary links in desktop sidebar (`EXTRA`). */
+export const SIDEBAR_EXTRA: readonly NavItem[] = [
+  { key: 'transaksi', to: '/riwayat', icon: 'receipt', label: 'Riwayat transaksi' },
+  { key: 'review', to: '/budget', icon: 'clipboard-check', label: 'Review bulan' },
+  { key: 'sinkron', to: '/pengaturan', icon: 'refresh-cw', label: 'Sinkronisasi' },
+  { key: 'riwayat', to: '/pengaturan', icon: 'history', label: 'Riwayat perubahan' },
 ]
 
 export function activeNavKey(pathname: string): NavKey | null {
   if (pathname === '/') return 'ringkasan'
-  for (const item of SIDEBAR_ITEMS) {
-    if (item.to === '/') continue
-    if (pathname === item.to || pathname.startsWith(`${item.to}/`)) return item.key
-  }
+  if (pathname.startsWith('/budget')) return 'budget'
+  if (pathname.startsWith('/tujuan')) return 'tujuan'
+  if (pathname.startsWith('/rekening')) return 'rekening'
+  if (pathname.startsWith('/riwayat')) return 'transaksi'
+  if (pathname.startsWith('/pengaturan')) return 'pengaturan'
   return null
+}
+
+export function pageTitleForPath(pathname: string): { title: string; isMainTab: boolean } {
+  if (pathname === '/') return { title: 'Ringkasan', isMainTab: true }
+  if (pathname.startsWith('/budget')) return { title: 'Budget', isMainTab: true }
+  if (pathname.startsWith('/tujuan')) return { title: 'Tujuan', isMainTab: true }
+  if (pathname.startsWith('/rekening')) return { title: 'Rekening & Aset', isMainTab: true }
+  if (pathname.startsWith('/riwayat')) return { title: 'Riwayat transaksi', isMainTab: false }
+  if (pathname.startsWith('/catat')) return { title: 'Catat', isMainTab: false }
+  if (pathname.startsWith('/ringkas')) return { title: 'Pembaruan ringkas', isMainTab: false }
+  if (pathname.startsWith('/pengaturan')) return { title: 'Pengaturan', isMainTab: false }
+  return { title: 'AzBudget', isMainTab: false }
 }

@@ -7,21 +7,25 @@ import {
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
-import { useEffect, type CSSProperties, type ReactNode } from 'react'
-import { AppChrome } from '@/components/app-shell'
-import { LocaleProvider, useLocale } from '@/components/providers/locale-provider'
+import { useEffect, type ReactNode } from 'react'
+import { AppMobileBottom, AppSidebar, AppTopBar, CatatMenuSheet, useCatatSheet } from '@/components/app-shell'
+import { Icon } from '@/components/icon'
+import { Illustration } from '@/components/illustration'
+import { LocaleProvider } from '@/components/providers/locale-provider'
 import { SessionProvider, useSession } from '@/components/providers/session-provider'
 import { SyncProvider, useSync } from '@/components/providers/sync-provider'
 import { ThemeProvider } from '@/components/providers/theme-provider'
 import { ToastProvider } from '@/components/providers/toast-provider'
-import { GoogleSignInButton, PublicNav } from '@/components/public-nav'
-import { Icon } from '@/components/icon'
+import { GoogleSignInButton } from '@/components/public-nav'
+import { cx } from '@/lib/cx'
+import { pageTitleForPath } from '@/lib/navigation'
 import { createThemeInitScript } from '@/lib/theme'
 import appCss from '@/styles/index.css?url'
 
 const DEFAULT_TITLE = 'AzBudget — Ringkasan Keluarga'
 
 const APP_PATHS = new Set(['/budget', '/catat', '/ringkas', '/riwayat', '/tujuan', '/rekening', '/pengaturan'])
+const WIDE_PATHS = new Set(['/', '/budget', '/tujuan', '/rekening', '/riwayat'])
 
 export const Route = createRootRoute({
   head: () => ({
@@ -29,7 +33,7 @@ export const Route = createRootRoute({
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { name: 'color-scheme', content: 'light dark' },
-      { name: 'theme-color', content: '#0f766e' },
+      { name: 'theme-color', content: '#1F5C4B' },
       { name: 'application-name', content: 'AzBudget' },
       { name: 'apple-mobile-web-app-title', content: 'AzBudget' },
       {
@@ -54,7 +58,6 @@ function RootDocument({ children }: { children: ReactNode }) {
   return (
     <html lang="id" suppressHydrationWarning>
       <head>
-        {/* Applies theme (and, in dev, the EN preview flag) before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: createThemeInitScript() }} />
         <HeadContent />
       </head>
@@ -64,9 +67,6 @@ function RootDocument({ children }: { children: ReactNode }) {
             <ToastProvider>
               <SessionProvider>
                 <SyncProvider>
-                  <div className="bgfx" aria-hidden="true">
-                    <i />
-                  </div>
                   {children}
                 </SyncProvider>
               </SessionProvider>
@@ -84,7 +84,7 @@ function RootLayout() {
   const { status, me, sessionExpired } = useSession()
   const { swUpdateAvailable, applySwUpdate } = useSync()
   const navigate = useNavigate()
-  const { t } = useLocale()
+  const { open: catatOpen, openSheet: openCatat, closeSheet: closeCatat } = useCatatSheet()
 
   const isMember = status === 'authenticated' && Boolean(me?.membership)
   const isAppPath = APP_PATHS.has(pathname)
@@ -104,102 +104,97 @@ function RootLayout() {
 
   if (isAppPath && sessionExpired && status === 'anonymous') {
     return (
-      <>
-        <PublicNav />
-        <main className="wrap" id="main" tabIndex={-1} style={{ paddingTop: 'var(--s6)', paddingBottom: 'var(--s8)' }}>
-          <section className="state card" data-testid="session-expired-guard">
-            <span className="big" aria-hidden="true">
-              <Icon name="lock" />
-            </span>
-            <span className="eyebrow">Perlu login ulang</span>
-            <h1 style={{ fontSize: 'var(--fs-2xl)' }}>Sesi berakhir — draf lokal Anda tetap aman</h1>
+      <div className="auth" data-testid="session-expired-guard">
+        <div>
+          <span className="brand">
+            <img src="/brand/mark.svg" alt="" width={32} height={32} />
+            <span>AzBudget</span>
+          </span>
+        </div>
+        <main className="body" style={{ padding: 0 }}>
+          <Illustration name="lockbad" />
+          <div className="col" style={{ gap: 10, textAlign: 'center' }}>
+            <h1 className="title-xl">Sesi berakhir</h1>
             <p className="muted">
-              Masuk kembali dengan akun Google yang sama untuk melanjutkan sinkronisasi. Data lokal di
-              perangkat tidak dihapus saat sesi kedaluwarsa.
+              Draf lokalmu tetap aman. Masuk kembali dengan akun Google yang sama untuk melanjutkan sinkronisasi.
             </p>
-            <GoogleSignInButton next={pathname} label="Masuk ulang dengan Google" />
-          </section>
+          </div>
         </main>
-      </>
+        <div className="foot">
+          <GoogleSignInButton next={pathname} label="Masuk ulang dengan Google" />
+        </div>
+      </div>
     )
   }
 
   if (showApp) {
     if (!isMember) {
       return (
-        <main className="wrap" id="main" tabIndex={-1} style={{ paddingTop: 'var(--s7)', paddingBottom: 'var(--s8)' }}>
-          <div className="state card" data-testid="app-loading">
-            <span className="eyebrow">AzBudget</span>
-            <h1 style={{ fontSize: 'var(--fs-2xl)' }}>{t('Loading family space...', 'Memuat ruang keluarga...')}</h1>
-            <div className="sk" style={{ height: 14, width: 220 }} />
-          </div>
-        </main>
+        <div className="narrow">
+          <main id="main" tabIndex={-1} style={{ paddingTop: 'var(--sp-10)' }}>
+            <div className="card" data-testid="app-loading" aria-busy="true" aria-label="Memuat">
+              <div className="sk" style={{ height: 18, width: 120 }} />
+              <div className="sk" style={{ height: 30, width: 220 }} />
+              <div className="sk" style={{ height: 14, width: '100%' }} />
+            </div>
+          </main>
+        </div>
       )
     }
 
+    const { isMainTab } = pageTitleForPath(pathname)
+    const isWide = WIDE_PATHS.has(pathname)
+
     return (
-      <div className="shell">
-        <AppChrome />
-        <main className="main" id="main" tabIndex={-1}>
-          {swUpdateAvailable ? (
-            <div className="banner info" data-testid="sw-update-banner" style={{ marginBottom: 'var(--s4)' }}>
-              <Icon name="refresh-cw" />
-              <div>
-                <b>Pembaruan aplikasi tersedia</b>
-                <span className="muted" style={{ display: 'block', fontSize: 13 }}>
-                  Draf dan data lokal Anda tetap aman saat memuat ulang versi baru.
-                </span>
+      <div className={cx('has-nav', isMainTab && 'has-tabs', isWide ? 'wide' : 'narrow')}>
+        <AppSidebar onOpenCatat={openCatat} />
+        <div className="app">
+          <AppTopBar />
+          <main id="main" tabIndex={-1}>
+            {swUpdateAvailable ? (
+              <div className="ban" role="status" data-testid="sw-update-banner">
+                <Icon name="refresh-cw" />
+                <div className="grow">
+                  <b>Pembaruan aplikasi tersedia</b>
+                  <p>Draf dan data lokalmu tetap aman saat memuat ulang versi baru.</p>
+                  <button
+                    type="button"
+                    className="btn sm3 soft"
+                    style={{ marginTop: 8 }}
+                    onClick={applySwUpdate}
+                  >
+                    Muat ulang versi baru
+                  </button>
+                </div>
               </div>
-              <div className="acts">
-                <button type="button" className="btn primary" onClick={applySwUpdate}>
-                  Muat ulang versi baru
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <Outlet />
-        </main>
+            ) : null}
+            <Outlet />
+          </main>
+          <AppMobileBottom onOpenCatat={openCatat} />
+        </div>
+        <CatatMenuSheet open={catatOpen} onClose={closeCatat} />
       </div>
     )
   }
 
-  const isLanding = pathname === '/'
-  const isOnboarding = pathname === '/onboarding'
-  const mainClassName = isLanding ? 'wrap lnd' : 'wrap'
-  const publicStyle: CSSProperties | undefined = isLanding
-    ? undefined
-    : pathname.startsWith('/auth/') || pathname.startsWith('/invite/')
-      ? { paddingTop: 'var(--s6)', paddingBottom: 'var(--s8)' }
-      : { paddingTop: 'var(--s5)', paddingBottom: 'var(--s8)', ...(isOnboarding ? { maxWidth: 780 } : {}) }
-
-  return (
-    <>
-      <PublicNav />
-      <main className={mainClassName} id="main" tabIndex={-1} style={publicStyle}>
-        <Outlet />
-      </main>
-    </>
-  )
+  return <Outlet />
 }
 
 function NotFoundPage() {
-  const { t } = useLocale()
   return (
-    <section className="state card" style={{ marginTop: 'var(--s6)' }}>
-      <span className="big" aria-hidden="true">
-        <span style={{ font: '800 26px/1 var(--f-mono)' }}>404</span>
-      </span>
-      <span className="eyebrow">{t('Page not found', 'Halaman tidak ditemukan')}</span>
-      <h1 style={{ fontSize: 'var(--fs-2xl)' }}>{t('This page does not exist', 'Halaman ini tidak ada')}</h1>
-      <p className="muted">
-        {t(
-          'Check the address or head back to the AzBudget landing page.',
-          'Periksa alamatnya atau kembali ke halaman utama AzBudget.',
-        )}
-      </p>
-      <Link to="/" className="btn primary">
-        {t('Back to landing', 'Kembali ke beranda')}
-      </Link>
-    </section>
+    <div className="narrow">
+      <main id="main" tabIndex={-1} style={{ paddingTop: 'var(--sp-10)' }}>
+        <div className="state">
+          <Illustration name="search" />
+          <h2>Halaman ini tidak tersedia</h2>
+          <p>Periksa alamatnya atau kembali ke halaman utama AzBudget.</p>
+          <div className="acts">
+            <Link to="/" className="btn">
+              Kembali ke beranda
+            </Link>
+          </div>
+        </div>
+      </main>
+    </div>
   )
 }

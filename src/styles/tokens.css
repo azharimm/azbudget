@@ -1,6 +1,50 @@
-/* AzBudget design tokens - generated from Leon's mockup src/tokens.css (see docs/DESIGN_SOURCE.md).
-   Colours and scale are byte-identical to the mockup; only the font-face block points at bundled woff2 files. */
-@font-face{font-family:"Plus Jakarta Sans";font-style:normal;font-weight:200 800;font-display:swap;src:url("/fonts/PlusJakartaSans-latin.woff2") format("woff2")}
-@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url("/fonts/JetBrainsMono-latin.woff2") format("woff2")}
-:root{--canvas:#F6F8FC;--card:#FFFFFF;--card-2:#F9FAFD;--rail:#EDF1F8;--line:#DFE5F0;--line-strong:#C7D2E3;--ink:#141824;--ink-soft:#4A5468;--ink-mute:#667085;--brand:#2563EB;--accent:#1D4ED8;--accent-2:#1E40AF;--accent-3:#60A5FA;--accent-soft:#E0EAFF;--accent-ink:#1E3A8A;--on-accent:#FFFFFF;--spark:#0D9488;--spark-soft:#CCFBF1;--spark-ink:#115E59;--ok:#15803D;--ok-soft:#DCFCE7;--warn:#9A3412;--warn-soft:#FFEDD5;--danger:#B91C1C;--danger-soft:#FEE2E2;--info:#1D4ED8;--info-soft:#DBEAFE;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;--s8:80px;--fs-xs:12px;--fs-sm:14px;--fs-md:15px;--fs-lg:18px;--fs-xl:22px;--fs-2xl:clamp(24px,3vw,30px);--fs-3xl:clamp(28px,4vw,38px);--fs-4xl:clamp(36px,5.4vw,60px);--r-sm:8px;--r:12px;--r-lg:18px;--r-xl:26px;--ease:cubic-bezier(.2,.8,.2,1);--spring:cubic-bezier(.34,1.56,.64,1);--f-sans:"Plus Jakarta Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;--glass:color-mix(in srgb,var(--canvas) 74%,transparent);--ring:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent);--shadow-sm:0 1px 2px rgba(15,23,42,.06),0 1px 1px rgba(15,23,42,.04);--shadow:0 1px 2px rgba(15,23,42,.05),0 10px 28px -10px color-mix(in srgb,var(--accent) 30%,transparent);--shadow-lg:0 2px 6px rgba(15,23,42,.06),0 28px 70px -20px color-mix(in srgb,var(--accent) 45%,transparent);--shadow-accent:0 8px 22px -8px color-mix(in srgb,var(--accent) 70%,transparent);--grain:rgba(15,23,42,.03);color-scheme:light;}
-.dark{--canvas:#0E1117;--card:#161B24;--card-2:#1D2430;--rail:#12161E;--line:#273040;--line-strong:#374357;--ink:#F3F6FC;--ink-soft:#BAC3D4;--ink-mute:#8F9BB0;--brand:#60A5FA;--accent:#60A5FA;--accent-2:#3B82F6;--accent-3:#93C5FD;--accent-soft:#172A4D;--accent-ink:#BFDBFE;--on-accent:#0B162C;--spark:#2DD4BF;--spark-soft:#0E3533;--spark-ink:#99F6E4;--ok:#4ADE80;--ok-soft:#10301C;--warn:#FBBF24;--warn-soft:#3A2A0B;--danger:#F87171;--danger-soft:#3F1D1D;--info:#60A5FA;--info-soft:#172A4A;--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow:0 1px 2px rgba(0,0,0,.35),0 12px 32px -12px rgba(0,0,0,.65);--shadow-lg:0 2px 8px rgba(0,0,0,.4),0 32px 80px -20px rgba(0,0,0,.8);--shadow-accent:0 10px 26px -8px color-mix(in srgb,var(--accent) 45%,transparent);--grain:rgba(255,255,255,.022);color-scheme:dark;}
+/* AzBudget design tokens */
+@font-face{font-family:"Plus Jakarta Sans";src:url("/fonts/PlusJakartaSans.ttf") format("truetype");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Fraunces";src:url("/fonts/Fraunces.ttf") format("truetype");font-weight:100 900;font-display:swap}
+:root{
+  --font-sans:"Plus Jakarta Sans",system-ui,sans-serif;
+  --font-display:"Fraunces",Georgia,serif;
+  --font-num:"Plus Jakarta Sans",system-ui,sans-serif;
+  --num-features:"tnum" 1,"lnum" 1;
+  --fs-xs:12px;--fs-sm:13px;--fs-md:15px;--fs-lg:17px;--fs-xl:22px;--fs-2xl:26px;--fs-3xl:32px;
+  --lh-tight:1.2;--lh-body:1.5;
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;--sp-10:40px;--sp-12:48px;
+  --r-sm:8px;--r-md:12px;--r-lg:18px;--r-xl:24px;--r-full:999px;
+  --control-h:48px;--icon:20px;--icon-stroke:1.85;--tabbar-h:68px;--sidebar-w:256px;
+  --dur:160ms;
+  --bg:#F7F4EC;--surface:#FFFFFF;--surface-2:#F1EDE2;--line:#E6E0D2;--line-strong:#CBC3B1;--ink:#1C2521;--muted:#5B665F;--faint:#6E7872;
+  --primary:#1F5C4B;--on-primary:#FFFFFF;--primary-soft:#E1EEE7;--primary-ink:#1A5242;
+  --hero:#1D4A3D;--hero-ink:#FBF7EE;--hero-muted:#C3D8CE;--hero-line:rgba(255,255,255,.16);
+  --accent:#E3A043;--accent-soft:#FAEBD2;--accent-ink:#85550F;
+  --warn:#B9791A;--warn-soft:#FBEFD9;--warn-ink:#7D510C;
+  --bad:#B93A2A;--bad-soft:#FBE6E1;--bad-ink:#9E3022;
+  --good:#237258;--good-soft:#E1EEE7;--good-ink:#1A5C46;
+  --info:#2F6294;--info-soft:#E4EDF6;--info-ink:#28568A;
+  --skel:#E9E4D8;--skel-hi:#F4F1E9;--scrim:rgba(20,28,24,.5);--shadow:0 1px 2px rgba(60,50,30,.06);--shadow-lg:0 10px 28px rgba(40,35,20,.22);
+  --il-bg:#EFE8D8;--il-ground:#DED4BE;--il-line:#5E4B30;--il-paper:#FFFBF2;--il-sand:#EBCF9F;--il-green:#3C8A70;--il-green2:#CFE3D8;--il-amber:#E8A94F;--il-red:#C9523F;--il-redbg:#F6D3CA;
+  --g-bg:#FFFFFF;--g-line:#747775;--g-ink:#1F1F1F;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111614;--surface:#19201D;--surface-2:#212A26;--line:#2E3934;--line-strong:#45534C;--ink:#EEF1EC;--muted:#A6B2AB;--faint:#8A978F;
+--primary:#7CC4AA;--on-primary:#0C2119;--primary-soft:#1F3A31;--primary-ink:#9BD6C0;
+--hero:#1D3D33;--hero-ink:#F4F1E8;--hero-muted:#B9CFC5;--hero-line:rgba(255,255,255,.14);
+--accent:#E9B25E;--accent-soft:#3A2E1B;--accent-ink:#F0C27C;
+--warn:#F0B95A;--warn-soft:#382C17;--warn-ink:#F2C879;
+--bad:#F2907F;--bad-soft:#3D221E;--bad-ink:#F6A899;
+--good:#7CC4AA;--good-soft:#1F3A31;--good-ink:#9BD6C0;
+--info:#8DB4DE;--info-soft:#1D2C3B;--info-ink:#A9C8EA;
+--skel:#27312C;--skel-hi:#323E38;--scrim:rgba(0,0,0,.62);--shadow:0 1px 2px rgba(0,0,0,.3);--shadow-lg:0 12px 32px rgba(0,0,0,.5);
+--il-bg:#222C28;--il-ground:#33413B;--il-line:#C9B99C;--il-paper:#3A3529;--il-sand:#6A5638;--il-green:#2F6B58;--il-green2:#24493D;--il-amber:#D99A45;--il-red:#D8735F;--il-redbg:#4A2A24;
+--g-bg:#131314;--g-line:#8E918F;--g-ink:#E3E3E3;color-scheme:dark;}}
+:root[data-theme="dark"]{--bg:#111614;--surface:#19201D;--surface-2:#212A26;--line:#2E3934;--line-strong:#45534C;--ink:#EEF1EC;--muted:#A6B2AB;--faint:#8A978F;
+--primary:#7CC4AA;--on-primary:#0C2119;--primary-soft:#1F3A31;--primary-ink:#9BD6C0;
+--hero:#1D3D33;--hero-ink:#F4F1E8;--hero-muted:#B9CFC5;--hero-line:rgba(255,255,255,.14);
+--accent:#E9B25E;--accent-soft:#3A2E1B;--accent-ink:#F0C27C;
+--warn:#F0B95A;--warn-soft:#382C17;--warn-ink:#F2C879;
+--bad:#F2907F;--bad-soft:#3D221E;--bad-ink:#F6A899;
+--good:#7CC4AA;--good-soft:#1F3A31;--good-ink:#9BD6C0;
+--info:#8DB4DE;--info-soft:#1D2C3B;--info-ink:#A9C8EA;
+--skel:#27312C;--skel-hi:#323E38;--scrim:rgba(0,0,0,.62);--shadow:0 1px 2px rgba(0,0,0,.3);--shadow-lg:0 12px 32px rgba(0,0,0,.5);
+--il-bg:#222C28;--il-ground:#33413B;--il-line:#C9B99C;--il-paper:#3A3529;--il-sand:#6A5638;--il-green:#2F6B58;--il-green2:#24493D;--il-amber:#D99A45;--il-red:#D8735F;--il-redbg:#4A2A24;
+--g-bg:#131314;--g-line:#8E918F;--g-ink:#E3E3E3;color-scheme:dark;}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

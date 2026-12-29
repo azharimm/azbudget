@@ -1,98 +1,71 @@
 import { Link } from '@tanstack/react-router'
 import { Icon } from '@/components/icon'
+import { Illustration } from '@/components/illustration'
 import { GoogleSignInButton } from '@/components/public-nav'
-import { useLocale } from '@/components/providers/locale-provider'
 
 interface ReasonCopy {
-  icon: string
-  titleEn: string
-  titleId: string
-  bodyEn: string
-  bodyId: string
+  title: string
+  body: string
 }
 
 function copyForReason(reason: string | null): ReasonCopy {
   switch (reason) {
     case 'expired':
       return {
-        icon: 'clock',
-        titleEn: 'Sign-in session expired',
-        titleId: 'Sesi login sudah kedaluwarsa',
-        bodyEn: 'The Google sign-in attempt took too long or was already used. Please try signing in again.',
-        bodyId: 'Proses masuk Google terlalu lama atau sudah pernah dipakai. Silakan coba masuk lagi.',
+        title: 'Sesi login sudah kedaluwarsa',
+        body: 'Proses masuk Google terlalu lama atau sudah pernah dipakai. Silakan coba masuk lagi.',
       }
     case 'denied':
       return {
-        icon: 'ban',
-        titleEn: 'Google sign-in was cancelled',
-        titleId: 'Masuk dengan Google dibatalkan',
-        bodyEn: 'You cancelled the permission step. AzBudget only asks for basic identity, never Google Sheets, Drive, or Keep access.',
-        bodyId: 'Kamu membatalkan langkah izin. AzBudget hanya meminta identitas dasar, tanpa akses ke Google Sheets, Drive, atau Keep.',
+        title: 'Login dengan Google dibatalkan',
+        body: 'Kamu membatalkan langkah izin. AzBudget hanya memakai identitas dasar dan tidak mengakses Sheets, Drive, atau Keep.',
       }
     case 'rate_limited':
       return {
-        icon: 'clock',
-        titleEn: 'Too many sign-in attempts',
-        titleId: 'Terlalu banyak percobaan masuk',
-        bodyEn: 'Wait a few minutes before trying Google sign-in again.',
-        bodyId: 'Tunggu beberapa menit sebelum mencoba masuk dengan Google lagi.',
+        title: 'Terlalu banyak percobaan masuk',
+        body: 'Tunggu beberapa menit sebelum mencoba masuk dengan Google lagi.',
       }
     case 'unavailable':
       return {
-        icon: 'alert-circle',
-        titleEn: 'Google sign-in is not configured',
-        titleId: 'Login Google belum dikonfigurasi',
-        bodyEn: 'This server does not have Google OAuth credentials configured yet. Ask the operator to set the client ID and secret.',
-        bodyId: 'Server ini belum memiliki kredensial Google OAuth. Minta pengelola mengatur client ID dan secret.',
+        title: 'Login Google belum dikonfigurasi',
+        body: 'Server ini belum memiliki kredensial Google OAuth. Minta pengelola mengatur client ID dan secret.',
       }
     default:
       return {
-        icon: 'ban',
-        titleEn: 'Google sign-in did not finish',
-        titleId: 'Masuk dengan Google belum berhasil',
-        bodyEn: 'We could not verify the Google sign-in. Please try again; if it keeps failing, check the callback URL and credentials.',
-        bodyId: 'Kami belum bisa memverifikasi proses masuk Google. Coba lagi; bila terus gagal, periksa callback URL dan kredensial.',
+        title: 'Belum berhasil masuk',
+        body: 'Login dengan Google dibatalkan atau gagal. Coba lagi.',
       }
   }
 }
 
 export function AuthErrorPage({ reason, detail }: { reason?: string; detail?: string }) {
-  const { t } = useLocale()
   const copy = copyForReason(reason ?? null)
-  const safeDetail = detail && /^[a-z0-9_.-]{1,64}$/i.test(detail) ? detail : null
 
   return (
-    <section className="card pad stack" style={{ maxWidth: 560, margin: '0 auto' }} data-testid="auth-error">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div
-          className="thumb-lg"
-          style={{
-            background: 'var(--danger-soft)',
-            color: 'var(--danger)',
-            width: 48,
-            height: 48,
-            borderRadius: 14,
-            display: 'grid',
-            placeItems: 'center',
-          }}
-        >
-          <Icon name={copy.icon} size="lg" />
-        </div>
-        <div>
-          <span className="eyebrow">{t('Sign-in problem', 'Kendala masuk')}</span>
-          <h1 style={{ fontSize: 'var(--fs-2xl)', marginTop: 6 }}>{t(copy.titleEn, copy.titleId)}</h1>
-        </div>
+    <div className="auth" data-testid="auth-error-page">
+      <div>
+        <span className="brand">
+          <img src="/brand/mark.svg" alt="" width={32} height={32} />
+          <span>AzBudget</span>
+        </span>
       </div>
-      <p className="muted">{t(copy.bodyEn, copy.bodyId)}</p>
-      {safeDetail ? (
-        <small className="muted mono">{t('Reference code', 'Kode referensi')}: {safeDetail}</small>
-      ) : null}
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <GoogleSignInButton next="/" />
-        <Link className="btn ghost" to="/">
-          {t('Back to landing', 'Kembali ke beranda')}
+
+      <main className="body" id="main" tabIndex={-1} style={{ padding: 0 }}>
+        <Illustration name="lockbad" />
+        <div className="col" style={{ gap: 10, textAlign: 'center' }}>
+          <h1 className="title-xl">{copy.title}</h1>
+          <p className="muted">{copy.body}</p>
+          {detail ? <p className="xs muted">{detail}</p> : null}
+        </div>
+      </main>
+
+      <div className="foot">
+        <GoogleSignInButton next="/" label="Coba lagi dengan Google" />
+        <Link className="btn ghost blk" to="/">
+          <Icon name="arrow-left" />
+          <span>Kembali</span>
         </Link>
       </div>
-    </section>
+    </div>
   )
 }
