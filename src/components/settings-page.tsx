@@ -16,6 +16,7 @@ import { SpreadsheetMapPanel } from '@/components/settings/spreadsheet-map-panel
 import { SyncPanel } from '@/components/settings/sync-panel'
 import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
 import { apiFetch, copyText, errorMessage } from '@/lib/api'
+import { SETTINGS_SECTION_TITLES } from '@/lib/navigation'
 import { initialsOf, memberRoleLabel } from '@/lib/people'
 import { TIMEZONE_OPTIONS } from '@/lib/timezones'
 import type {
@@ -70,20 +71,7 @@ function invitationStatusMeta(status: InvitationStatus): { label: string; classN
   }
 }
 
-const SECTION_TITLES: Record<string, string> = {
-  anggota: 'Anggota',
-  zona: 'Zona waktu & ruang',
-  preferensi: 'Preferensi',
-  ekspor: 'Ekspor & cadangan',
-  impor: 'Impor cadangan',
-  peta: 'Petakan spreadsheet',
-  sinkron: 'Sinkronisasi',
-  riwayat: 'Riwayat perubahan',
-  privasi: 'Privasi',
-  sesi: 'Sesi perangkat',
-  'hapus-ruang': 'Hapus ruang keluarga',
-  'hapus-akun': 'Hapus akun pribadi',
-}
+
 
 export function SettingsPage() {
   const { section } = useSearch({ from: '/pengaturan' })
@@ -526,17 +514,12 @@ export function SettingsPage() {
     }
   }
 
-  const activeTitle = section ? (SECTION_TITLES[section] ?? 'Pengaturan') : null
+  const activeTitle = section ? (SETTINGS_SECTION_TITLES[section] ?? 'Pengaturan') : null
 
   return (
     <div className="col" data-testid="settings-page">
       {activeTitle ? (
-        <div className="hrow">
-          <Link className="btn ghost sm3" to="/pengaturan" search={{}}>
-            <Icon name="arrow-left" size="s" />
-            Pengaturan
-          </Link>
-          <span className="grow b">{activeTitle}</span>
+        <div className="hrow" style={{ justifyContent: 'flex-end' }}>
           <SyncStatusChip timezone={formatZone} testId="settings-sync-chip" />
         </div>
       ) : (

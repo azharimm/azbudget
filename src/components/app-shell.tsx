@@ -3,13 +3,17 @@ import { useState } from 'react'
 import { Icon } from '@/components/icon'
 import { useSession } from '@/components/providers/session-provider'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { cx } from '@/lib/cx'
 import { activeNavKey, MAIN_TABS, pageTitleForPath, SIDEBAR_EXTRA } from '@/lib/navigation'
 import { initialsOf } from '@/lib/people'
 
 export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
   const { me } = useSession()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const activeKey = activeNavKey(pathname)
+  const search = useRouterState({
+    select: (state) => state.location.search as { tab?: string; section?: string },
+  })
+  const activeKey = activeNavKey(pathname, search)
 
   const user = me?.user
   const householdName = me?.membership?.household.name ?? 'Ruang keluarga'
@@ -35,7 +39,7 @@ export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
       {MAIN_TABS.map((item) => (
         <Link
           key={item.key}
-          className="nv"
+          className={cx('nv', activeKey === item.key && 'on')}
           to={item.to}
           aria-current={activeKey === item.key ? 'page' : undefined}
         >
@@ -49,7 +53,7 @@ export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
       {SIDEBAR_EXTRA.map((item) => (
         <Link
           key={item.key}
-          className="nv"
+          className={cx('nv', activeKey === item.key && 'on')}
           to={item.to}
           search={item.search}
           aria-current={activeKey === item.key ? 'page' : undefined}
@@ -60,7 +64,7 @@ export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
       ))}
 
       <Link
-        className="nv"
+        className={cx('nv', activeKey === 'pengaturan' && 'on')}
         to="/pengaturan"
         aria-current={activeKey === 'pengaturan' ? 'page' : undefined}
       >
@@ -90,12 +94,15 @@ export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
 
 export function AppTopBar() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const { title, isMainTab } = pageTitleForPath(pathname)
+  const search = useRouterState({
+    select: (state) => state.location.search as { tab?: string; section?: string },
+  })
+  const { title, isMainTab, backTo } = pageTitleForPath(pathname, search)
 
   return (
     <header className={isMainTab ? 'top main' : 'top sub'}>
       {!isMainTab ? (
-        <Link className="ib" to="/" aria-label="Kembali">
+        <Link className="ib" to={backTo ?? '/'} aria-label="Kembali">
           <Icon name="arrow-left" />
         </Link>
       ) : null}

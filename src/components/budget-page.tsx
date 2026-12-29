@@ -596,35 +596,58 @@ export function BudgetPage() {
                 ) : null}
               </div>
 
-              <div className="card flush">
-                {workspace.items.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="row"
-                    style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
-                    onClick={() => setSheet({ kind: 'detail-item', item })}
-                  >
-                    <span className={cx('tile', item.kind === 'goal_deposit' && 'g')}>
-                      <Icon name={itemIcon(item)} />
-                    </span>
-                    <span className="grow">
-                      <span className="rt">{item.name}</span>
-                      <span className="rs">
-                        {itemModeLabel(item)} · {itemOwnerLabel(item)}
+              {workspace.items.length === 0 ? (
+                <div className="card">
+                  <div className="state">
+                    <Illustration name="board" />
+                    <h3 style={{ marginTop: 12 }}>Belum ada pos rencana</h3>
+                    <p className="muted" style={{ marginTop: 6 }}>
+                      Tambahkan pos kebutuhan, uang pegangan, atau setoran tujuan untuk menyusun
+                      rencana bulan ini.
+                    </p>
+                    {!isClosed ? (
+                      <button
+                        type="button"
+                        className="btn pri"
+                        style={{ marginTop: 14 }}
+                        onClick={() => setSheet({ kind: 'create-item' })}
+                      >
+                        Tambah pos
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="card flush">
+                  {workspace.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="row"
+                      style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+                      onClick={() => setSheet({ kind: 'detail-item', item })}
+                    >
+                      <span className={cx('tile', item.kind === 'goal_deposit' && 'g')}>
+                        <Icon name={itemIcon(item)} />
                       </span>
-                    </span>
-                    <span className="rr">
-                      <span className="v b">{formatRupiah(item.currentBudget)}</span>
-                      {item.currentBudget !== item.plannedAmount ? (
-                        <span className="xs muted">
-                          Awal {formatRupiah(item.plannedAmount)}
+                      <span className="grow">
+                        <span className="rt">{item.name}</span>
+                        <span className="rs">
+                          {itemModeLabel(item)} · {itemOwnerLabel(item)}
                         </span>
-                      ) : null}
-                    </span>
-                  </button>
-                ))}
-              </div>
+                      </span>
+                      <span className="rr">
+                        <span className="v b">{formatRupiah(item.currentBudget)}</span>
+                        {item.currentBudget !== item.plannedAmount ? (
+                          <span className="xs muted">
+                            Awal {formatRupiah(item.plannedAmount)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>

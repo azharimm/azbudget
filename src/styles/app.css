@@ -244,7 +244,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
   .side .brand{padding:0 10px 20px}
   .side .btn{margin-bottom:16px}
   .side a.nv{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 12px;border-radius:var(--r-md);font-weight:600;color:var(--muted);font-size:15px}
-  .side a.nv[aria-current]{background:var(--primary-soft);color:var(--primary-ink)}
+  .side a.nv.on{background:var(--primary-soft);color:var(--primary-ink)}
   .side hr{margin:12px 4px}
   .side .me{margin-top:auto;display:flex;gap:10px;align-items:center;padding:12px;border-top:1px solid var(--line)}
   .top,.top.sub{position:static;padding:28px 40px 16px}
