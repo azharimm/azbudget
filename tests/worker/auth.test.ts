@@ -496,7 +496,8 @@ describe('Atomic onboarding', () => {
       expect(bank.cachedBalance).toBe(5_000_000)
       expect(bank.openingDate).toBe(today)
       expect(bank.ownerUserId).toBeNull()
-      expect(pocket.type).toBe('pocket')
+      expect(pocket.type).toBe('bank')
+      expect(pocket.isDedicatedPocket).toBe(true)
       expect(pocket.cachedBalance).toBe(500_000)
 
       expect(overview.budget).not.toBeNull()

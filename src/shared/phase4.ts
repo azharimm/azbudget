@@ -29,22 +29,38 @@ export function freshPhase4OperationId(prefix = PHASE4_OPERATION_PREFIX): string
 // Inputs
 // ---------------------------------------------------------------------------
 
-export const accountCreateSchema = operationContextSchema.extend({
-  name: nameSchema,
-  type: accountTypeSchema,
-  ownerUserId: uuidSchema.nullable().optional(),
-  openingBalance: nonNegativeAmountSchema,
-  openingDate: dateSchema,
-})
+export const accountCreateSchema = operationContextSchema
+  .extend({
+    name: nameSchema,
+    type: accountTypeSchema,
+    providerId: z.string().trim().min(1).max(40).nullable().optional(),
+    providerName: z.string().trim().min(1).max(80).nullable().optional(),
+    isDedicatedPocket: z.boolean().optional(),
+    ownerUserId: uuidSchema.nullable().optional(),
+    openingBalance: nonNegativeAmountSchema,
+    openingDate: dateSchema,
+  })
+  .refine((value) => !(value.isDedicatedPocket && value.type === 'investment'), {
+    message: 'Rekening investasi tidak dapat dijadikan kantong khusus',
+    path: ['isDedicatedPocket'],
+  })
 export type AccountCreateInput = z.input<typeof accountCreateSchema>
 
-export const accountUpdateSchema = operationContextSchema.extend({
-  accountId: uuidSchema,
-  baseRevision: z.number().int().min(1),
-  name: nameSchema.optional(),
-  type: accountTypeSchema.optional(),
-  ownerUserId: uuidSchema.nullable().optional(),
-})
+export const accountUpdateSchema = operationContextSchema
+  .extend({
+    accountId: uuidSchema,
+    baseRevision: z.number().int().min(1),
+    name: nameSchema.optional(),
+    type: accountTypeSchema.optional(),
+    providerId: z.string().trim().min(1).max(40).nullable().optional(),
+    providerName: z.string().trim().min(1).max(80).nullable().optional(),
+    isDedicatedPocket: z.boolean().optional(),
+    ownerUserId: uuidSchema.nullable().optional(),
+  })
+  .refine((value) => !(value.isDedicatedPocket && value.type === 'investment'), {
+    message: 'Rekening investasi tidak dapat dijadikan kantong khusus',
+    path: ['isDedicatedPocket'],
+  })
 export type AccountUpdateInput = z.input<typeof accountUpdateSchema>
 
 export const accountReconcileSchema = operationContextSchema.extend({
@@ -148,7 +164,10 @@ export interface AccountBackingGoalView {
 export interface AccountView {
   id: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet'
+  providerId: string | null
+  providerName: string | null
+  isDedicatedPocket: boolean
   ownerUserId: string | null
   ownerName: string
   openingBalance: number
@@ -243,7 +262,10 @@ export interface AccountMutationResult {
   accountId: string
   operationId: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet'
+  providerId: string | null
+  providerName: string | null
+  isDedicatedPocket: boolean
   ownerUserId: string | null
   openingBalance: number
   openingDate: string
@@ -380,7 +402,7 @@ export interface GoalView {
 export interface AccountBackingView {
   accountId: string
   accountName: string
-  accountType: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  accountType: 'bank' | 'investment' | 'cash' | 'ewallet'
   accountBalance: number
   allocatedAmount: number
   availableAmount: number
@@ -401,7 +423,7 @@ export interface GoalShortfallView {
 export interface GoalsWorkspaceAccount {
   id: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet'
   status: 'active' | 'archived'
   cachedBalance: number
   activeAllocatedAmount: number

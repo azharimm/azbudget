@@ -111,6 +111,9 @@ interface AccountRaw {
   id: string
   name: string
   type: string
+  provider_id: string | null
+  provider_name: string | null
+  is_dedicated_pocket: number
   owner_user_id: string | null
   opening_balance: number
   opening_date: string
@@ -153,7 +156,7 @@ function mapPeriodStatus(value: string): BudgetPeriodView['status'] {
 }
 
 function mapAccountType(value: string): BudgetAccountView['type'] {
-  return value === 'ewallet' || value === 'cash' || value === 'pocket' ? value : 'bank'
+  return value === 'investment' || value === 'cash' || value === 'ewallet' ? value : 'bank'
 }
 
 function mapItemMode(value: string | null): BudgetItemModeView | null {
@@ -326,7 +329,8 @@ export async function getBudgetWorkspace(
 
   const accountResult = await db
     .prepare(
-      `SELECT id, name, type, owner_user_id, opening_balance, opening_date, cached_balance, last_checked_at, status
+      `SELECT id, name, type, provider_id, provider_name, is_dedicated_pocket, owner_user_id,
+              opening_balance, opening_date, cached_balance, last_checked_at, status
        FROM accounts WHERE household_id = ? ORDER BY sort_order, created_at, id`,
     )
     .bind(params.householdId)
@@ -335,6 +339,9 @@ export async function getBudgetWorkspace(
     id: row.id,
     name: row.name,
     type: mapAccountType(row.type),
+    providerId: row.provider_id ?? null,
+    providerName: row.provider_name ?? null,
+    isDedicatedPocket: Boolean(row.is_dedicated_pocket),
     ownerUserId: row.owner_user_id,
     openingBalance: row.opening_balance,
     openingDate: row.opening_date,
@@ -1192,10 +1199,11 @@ async function requirePocketAccount(
   if (account.status !== 'active') {
     throw validationError('Pocket account is archived', { pocketAccountId: accountId })
   }
-  if (account.type !== 'pocket') {
+  if (!account.isDedicatedPocket || account.type === 'investment') {
     throw validationError('Summary pocket mode requires a dedicated pocket account', {
       pocketAccountId: accountId,
       accountType: account.type,
+      isDedicatedPocket: account.isDedicatedPocket,
     })
   }
   return account

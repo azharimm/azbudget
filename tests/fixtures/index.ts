@@ -96,7 +96,10 @@ export interface CreateAccountOptions {
   id?: string
   householdId: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet' | 'pocket'
+  providerId?: string | null
+  providerName?: string | null
+  isDedicatedPocket?: boolean
   openingBalance?: number
   openingDate?: string
   cachedBalance?: number
@@ -112,17 +115,23 @@ export async function createAccount(
   const id = options.id ?? fixtureUuid(200 + Math.floor(Math.random() * 100000))
   const openingBalance = options.openingBalance ?? 0
   const now = FIXTURE_NOW
+  const dbType = options.type === 'pocket' ? 'bank' : options.type
+  const isDedicatedPocket = options.isDedicatedPocket ?? options.type === 'pocket'
   await db
     .prepare(
-      `INSERT INTO accounts (id, household_id, name, type, owner_user_id, opening_balance, opening_date,
-         cached_balance, last_checked_at, status, archived_at, sort_order, revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, 1, ?, ?)`,
+      `INSERT INTO accounts (id, household_id, name, type, provider_id, provider_name, is_dedicated_pocket,
+         owner_user_id, opening_balance, opening_date, cached_balance, last_checked_at, status, archived_at,
+         sort_order, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, 1, ?, ?)`,
     )
     .bind(
       id,
       options.householdId,
       options.name,
-      options.type,
+      dbType,
+      options.providerId ?? null,
+      options.providerName ?? null,
+      isDedicatedPocket ? 1 : 0,
       options.ownerUserId ?? null,
       openingBalance,
       options.openingDate ?? '2026-01-01',

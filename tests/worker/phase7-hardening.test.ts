@@ -65,7 +65,7 @@ async function setupCouple(harness: AuthTestHarness): Promise<{
   const onboarded = (await onboardRes.json()) as {
     householdId: string
     overview: {
-      accounts: Array<{ id: string; type: string }>
+      accounts: Array<{ id: string; type: string; isDedicatedPocket: boolean }>
       budget: { periodId: string; items: Array<{ id: string; mode: string | null }> } | null
       goals: Array<{ id: string }>
     }
@@ -80,7 +80,7 @@ async function setupCouple(harness: AuthTestHarness): Promise<{
   expect(acceptRes.status).toBe(200)
 
   const bankId = onboarded.overview.accounts.find((a) => a.type === 'bank')!.id
-  const pocketId = onboarded.overview.accounts.find((a) => a.type === 'pocket')!.id
+  const pocketId = onboarded.overview.accounts.find((a) => a.isDedicatedPocket)!.id
   const periodId = onboarded.overview.budget!.periodId
   const detailItemId = onboarded.overview.budget!.items.find((i) => i.mode === 'detail')!.id
   const summaryItemId = onboarded.overview.budget!.items.find((i) => i.mode === 'summary_pocket')!.id
@@ -329,7 +329,8 @@ describe('Phase 7 operational readiness: 2-cycle pilot simulation, concurrent D1
       const pocketId = await createAccount(ctx.db, {
         householdId: ctx.householdId,
         name: 'Kantong Harian',
-        type: 'pocket',
+        type: 'bank',
+        isDedicatedPocket: true,
         openingBalance: 1_000_000,
         openingDate: '2026-01-01',
       })

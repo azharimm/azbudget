@@ -91,18 +91,25 @@ export async function completeOnboarding(
   // 2. Accounts with dated opening balances.
   parsed.accounts.forEach((account, index) => {
     const accountId = accountIds[index]!
+    const providerId = account.type === 'cash' ? null : (account.providerId ?? null)
+    const providerName = account.type === 'cash' ? null : (account.providerName ?? null)
+    const isDedicatedPocket = account.type === 'investment' ? 0 : account.isDedicatedPocket ? 1 : 0
     statements.push(
       db
         .prepare(
-          `INSERT INTO accounts (id, household_id, name, type, owner_user_id, opening_balance, opening_date,
-             cached_balance, last_checked_at, status, archived_at, sort_order, revision, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', NULL, ?, 1, ?, ?)`,
+          `INSERT INTO accounts (id, household_id, name, type, provider_id, provider_name, is_dedicated_pocket,
+             owner_user_id, opening_balance, opening_date, cached_balance, last_checked_at, status, archived_at,
+             sort_order, revision, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', NULL, ?, 1, ?, ?)`,
         )
         .bind(
           accountId,
           householdId,
           account.name,
           account.type,
+          providerId,
+          providerName,
+          isDedicatedPocket,
           account.owner === 'self' ? input.userId : null,
           account.openingBalance,
           account.openingDate,

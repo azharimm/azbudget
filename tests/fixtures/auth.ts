@@ -213,7 +213,8 @@ export function sampleOnboardingInput(overrides: Record<string, unknown> = {}): 
       },
       {
         name: 'Dompet Dapur',
-        type: 'pocket',
+        type: 'bank',
+        isDedicatedPocket: true,
         owner: 'joint',
         openingBalance: 500_000,
         openingDate: today,

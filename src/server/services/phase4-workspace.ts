@@ -156,7 +156,7 @@ function daysBetween(fromDate: string, toDate: string): number {
 }
 
 function mapAccountType(value: string): AccountView['type'] {
-  return value === 'ewallet' || value === 'cash' || value === 'pocket' ? value : 'bank'
+  return value === 'investment' || value === 'cash' || value === 'ewallet' ? value : 'bank'
 }
 
 function mapGoalStatus(value: string): GoalView['status'] {
@@ -436,6 +436,9 @@ export async function getAccountsWorkspace(
       id: row.id,
       name: row.name,
       type: mapAccountType(row.type),
+      providerId: row.providerId ?? null,
+      providerName: row.providerName ?? null,
+      isDedicatedPocket: Boolean(row.isDedicatedPocket),
       ownerUserId: row.ownerUserId,
       ownerName: row.ownerUserId ? context.memberNameById.get(row.ownerUserId) ?? 'Anggota' : 'Bersama',
       openingBalance: row.openingBalance,

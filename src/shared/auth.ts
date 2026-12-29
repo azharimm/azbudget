@@ -70,13 +70,21 @@ export const householdUpdateSchema = z
   })
 export type HouseholdUpdateInput = z.input<typeof householdUpdateSchema>
 
-export const onboardingAccountSchema = z.object({
-  name: nameSchema,
-  type: accountTypeSchema,
-  owner: z.enum(['self', 'joint']).default('joint'),
-  openingBalance: nonNegativeAmountSchema,
-  openingDate: dateSchema,
-})
+export const onboardingAccountSchema = z
+  .object({
+    name: nameSchema,
+    type: accountTypeSchema,
+    providerId: z.string().trim().min(1).max(40).nullable().optional(),
+    providerName: z.string().trim().min(1).max(80).nullable().optional(),
+    isDedicatedPocket: z.boolean().optional(),
+    owner: z.enum(['self', 'joint']).default('joint'),
+    openingBalance: nonNegativeAmountSchema,
+    openingDate: dateSchema,
+  })
+  .refine((value) => !(value.isDedicatedPocket && value.type === 'investment'), {
+    message: 'Rekening investasi tidak dapat dijadikan kantong khusus',
+    path: ['isDedicatedPocket'],
+  })
 export type OnboardingAccountInput = z.input<typeof onboardingAccountSchema>
 
 export const onboardingBudgetItemSchema = z.object({
@@ -165,11 +173,11 @@ export const onboardingInputSchema = z
           return
         }
         const pocket = value.accounts[item.pocketAccountIndex]
-        if (!pocket || pocket.type !== 'pocket') {
+        if (!pocket || !pocket.isDedicatedPocket || pocket.type === 'investment') {
           ctx.addIssue({
             code: 'custom',
             path: ['budgetItems', index, 'pocketAccountIndex'],
-            message: 'Rekening kantong harus bertipe kantong khusus',
+            message: 'Rekening kantong harus ditandai sebagai kantong khusus',
           })
         }
       } else if (item.pocketAccountIndex !== null && item.pocketAccountIndex !== undefined) {
@@ -311,7 +319,10 @@ export interface InvitationAcceptResponse {
 export interface OverviewAccount {
   id: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet'
+  providerId: string | null
+  providerName: string | null
+  isDedicatedPocket: boolean
   ownerUserId: string | null
   openingBalance: number
   openingDate: string

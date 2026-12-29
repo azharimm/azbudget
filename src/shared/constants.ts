@@ -49,7 +49,7 @@ export const ITEM_MODES = ['detail', 'summary_total', 'summary_pocket'] as const
 export const FUNDING_SOURCE_TYPES = ['account_transfer', 'new_income', 'external_unreconciled'] as const
 export const REPORT_METHODS = ['total', 'pocket'] as const
 export const REPORT_STATUSES = ['active', 'superseded', 'needs_review'] as const
-export const ACCOUNT_TYPES = ['bank', 'ewallet', 'cash', 'pocket'] as const
+export const ACCOUNT_TYPES = ['bank', 'investment', 'cash', 'ewallet'] as const
 export const ACCOUNT_STATUSES = ['active', 'archived'] as const
 export const EVENT_KINDS = [
   'income',

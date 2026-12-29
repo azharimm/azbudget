@@ -366,7 +366,10 @@ export interface MonthlyReviewView {
 export interface BudgetAccountView {
   id: string
   name: string
-  type: 'bank' | 'ewallet' | 'cash' | 'pocket'
+  type: 'bank' | 'investment' | 'cash' | 'ewallet'
+  providerId: string | null
+  providerName: string | null
+  isDedicatedPocket: boolean
   ownerUserId: string | null
   openingBalance: number
   openingDate: string

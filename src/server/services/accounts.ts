@@ -72,11 +72,19 @@ function accountState(account: Pick<AccountRowLike, 'id' | 'revision' | 'status'
   }
 }
 
+function mapAccountType(value: string): AccountMutationResult['type'] {
+  if (value === 'investment' || value === 'cash' || value === 'ewallet') return value
+  return 'bank'
+}
+
 function accountMutationResult(
   account: {
     id: string
     name: string
     type: string
+    providerId: string | null
+    providerName: string | null
+    isDedicatedPocket: boolean | number
     ownerUserId: string | null
     openingBalance: number
     openingDate: string
@@ -92,7 +100,10 @@ function accountMutationResult(
     accountId: account.id,
     operationId,
     name: account.name,
-    type: account.type === 'ewallet' || account.type === 'cash' || account.type === 'pocket' ? account.type : 'bank',
+    type: mapAccountType(account.type),
+    providerId: account.providerId ?? null,
+    providerName: account.providerName ?? null,
+    isDedicatedPocket: Boolean(account.isDedicatedPocket),
     ownerUserId: account.ownerUserId,
     openingBalance: account.openingBalance,
     openingDate: account.openingDate,
@@ -119,6 +130,9 @@ export async function createAccount(
   if (replay) return replay
 
   const ownerUserId = await requireActiveOwner(db, householdId, input.ownerUserId)
+  const providerId = input.type === 'cash' ? null : (input.providerId ?? null)
+  const providerName = input.type === 'cash' ? null : (input.providerName ?? null)
+  const isDedicatedPocket = input.type === 'investment' ? false : Boolean(input.isDedicatedPocket)
   const now = resolveNow(input.now)
   const accountId = newId()
   const auditId = newId()
@@ -127,6 +141,9 @@ export async function createAccount(
     operationId,
     name: input.name,
     type: input.type,
+    providerId,
+    providerName,
+    isDedicatedPocket,
     ownerUserId,
     openingBalance: input.openingBalance,
     openingDate: input.openingDate,
@@ -142,9 +159,10 @@ export async function createAccount(
   const statements: D1PreparedStatement[] = [
     db
       .prepare(
-        `INSERT INTO accounts (id, household_id, name, type, owner_user_id, opening_balance, opening_date,
-           cached_balance, last_checked_at, status, archived_at, sort_order, revision, created_at, updated_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', NULL,
+        `INSERT INTO accounts (id, household_id, name, type, provider_id, provider_name, is_dedicated_pocket,
+           owner_user_id, opening_balance, opening_date, cached_balance, last_checked_at, status, archived_at,
+           sort_order, revision, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', NULL,
            (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM accounts WHERE household_id = ?),
            1, ?, ?
          WHERE ${SYNC_GUARD_SQL}`,
@@ -154,6 +172,9 @@ export async function createAccount(
         householdId,
         input.name,
         input.type,
+        providerId,
+        providerName,
+        isDedicatedPocket ? 1 : 0,
         ownerUserId,
         input.openingBalance,
         input.openingDate,
@@ -247,7 +268,42 @@ export async function updateAccount(
   }
 
   const nextName = input.name ?? account.name
-  const nextType = input.type ?? account.type
+  const nextType = input.type ?? mapAccountType(account.type)
+  const nextProviderId =
+    nextType === 'cash'
+      ? null
+      : input.providerId !== undefined
+        ? input.providerId
+        : (account.providerId ?? null)
+  const nextProviderName =
+    nextType === 'cash'
+      ? null
+      : input.providerName !== undefined
+        ? input.providerName
+        : (account.providerName ?? null)
+  const nextIsDedicatedPocket =
+    input.isDedicatedPocket !== undefined
+      ? input.isDedicatedPocket
+      : Boolean(account.isDedicatedPocket)
+  if (nextIsDedicatedPocket && nextType === 'investment') {
+    throw validationError('Rekening investasi tidak dapat dijadikan kantong khusus', { accountId })
+  }
+  if (Boolean(account.isDedicatedPocket) && !nextIsDedicatedPocket) {
+    const linkedPocket = await db
+      .prepare(
+        `SELECT id, name FROM budget_items
+         WHERE household_id = ? AND pocket_account_id = ? AND mode = 'summary_pocket'
+         LIMIT 1`,
+      )
+      .bind(householdId, accountId)
+      .first<{ id: string; name: string }>()
+    if (linkedPocket) {
+      throw validationError(
+        `Kantong khusus masih terhubung ke pos "${linkedPocket.name}". Ubah pos tersebut terlebih dahulu.`,
+        { accountId, budgetItemId: linkedPocket.id },
+      )
+    }
+  }
   const nextOwner =
     input.ownerUserId !== undefined
       ? await requireActiveOwner(db, householdId, input.ownerUserId)
@@ -261,6 +317,9 @@ export async function updateAccount(
       id: account.id,
       name: nextName,
       type: nextType,
+      providerId: nextProviderId,
+      providerName: nextProviderName,
+      isDedicatedPocket: nextIsDedicatedPocket,
       ownerUserId: nextOwner,
       openingBalance: account.openingBalance,
       openingDate: account.openingDate,
@@ -278,11 +337,24 @@ export async function updateAccount(
     db
       .prepare(
         `UPDATE accounts
-         SET name = ?, type = ?, owner_user_id = ?, revision = revision + 1, updated_at = ?
+         SET name = ?, type = ?, provider_id = ?, provider_name = ?, is_dedicated_pocket = ?,
+             owner_user_id = ?, revision = revision + 1, updated_at = ?
          WHERE id = ? AND household_id = ? AND status = 'active' AND revision = ?
            AND ${SYNC_GUARD_SQL}`,
       )
-      .bind(nextName, nextType, nextOwner, now, accountId, householdId, baseRevision, ...guard),
+      .bind(
+        nextName,
+        nextType,
+        nextProviderId,
+        nextProviderName,
+        nextIsDedicatedPocket ? 1 : 0,
+        nextOwner,
+        now,
+        accountId,
+        householdId,
+        baseRevision,
+        ...guard,
+      ),
     db
       .prepare(
         `INSERT INTO audit_events (id, household_id, actor_user_id, action, entity_type, entity_id,

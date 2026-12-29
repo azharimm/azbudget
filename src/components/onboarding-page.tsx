@@ -20,7 +20,7 @@ import { dateInTimeZone } from '@/shared/calendar'
 import { formatRupiah, formatRupiahInput, parseRupiah } from '@/shared/format'
 import type { OnboardingInput, OnboardingResponse } from '@/shared/auth'
 
-type ApiAccountType = 'bank' | 'ewallet' | 'cash' | 'pocket'
+type ApiAccountType = 'bank' | 'investment' | 'cash' | 'ewallet'
 type Owner = 'self' | 'joint'
 type ItemKind = 'expense' | 'allowance' | 'goal_deposit'
 type ItemMode = 'detail' | 'summary_total' | 'summary_pocket'
@@ -99,10 +99,7 @@ function newGoalDraft(key: string): GoalDraft {
 }
 
 function toApiAccountType(account: AccountDraft): ApiAccountType {
-  if (account.isPocket && account.category !== 'investment') return 'pocket'
-  if (account.category === 'ewallet') return 'ewallet'
-  if (account.category === 'cash') return 'cash'
-  return 'bank'
+  return account.category
 }
 
 function formatExpiry(iso: string): string {
@@ -279,6 +276,9 @@ export function OnboardingPage() {
       accounts: accounts.map((account) => ({
         name: account.name.trim(),
         type: toApiAccountType(account),
+        providerId: account.category === 'cash' ? null : account.providerId,
+        providerName: null,
+        isDedicatedPocket: account.isPocket && account.category !== 'investment',
         owner: account.owner,
         openingBalance: parseRupiah(account.openingBalance) ?? 0,
         openingDate: account.openingDate,

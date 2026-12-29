@@ -53,7 +53,8 @@ export async function getHouseholdOverview(
 
   const accountResult = await db
     .prepare(
-      `SELECT id, name, type, owner_user_id, opening_balance, opening_date, cached_balance, status
+      `SELECT id, name, type, provider_id, provider_name, is_dedicated_pocket, owner_user_id,
+              opening_balance, opening_date, cached_balance, status
        FROM accounts
        WHERE household_id = ?
        ORDER BY sort_order, created_at, id`,
@@ -63,6 +64,9 @@ export async function getHouseholdOverview(
       id: string
       name: string
       type: string
+      provider_id: string | null
+      provider_name: string | null
+      is_dedicated_pocket: number
       owner_user_id: string | null
       opening_balance: number
       opening_date: string
@@ -153,9 +157,12 @@ export async function getHouseholdOverview(
       id: account.id,
       name: account.name,
       type:
-        account.type === 'ewallet' || account.type === 'cash' || account.type === 'pocket'
+        account.type === 'investment' || account.type === 'cash' || account.type === 'ewallet'
           ? account.type
           : 'bank',
+      providerId: account.provider_id ?? null,
+      providerName: account.provider_name ?? null,
+      isDedicatedPocket: Boolean(account.is_dedicated_pocket),
       ownerUserId: account.owner_user_id,
       openingBalance: account.opening_balance,
       openingDate: account.opening_date,

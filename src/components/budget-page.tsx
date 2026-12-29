@@ -313,7 +313,7 @@ export function BudgetPage() {
   const consumptionItems = workspace.items.filter((item) => item.kind !== 'goal_deposit')
   const goalItems = workspace.items.filter((item) => item.kind === 'goal_deposit')
   const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
-  const pocketAccounts = activeAccounts.filter((account) => account.type === 'pocket')
+  const pocketAccounts = activeAccounts.filter((account) => account.isDedicatedPocket)
   const prevMonth = prevMonthOf(currentMonth)
   const nextMonth = nextMonthOf(currentMonth)
   const previousPeriod = workspace.periods.find((entry) => entry.month === prevMonth)

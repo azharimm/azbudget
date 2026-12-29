@@ -472,7 +472,14 @@ export async function exportHouseholdBackup(
       id: row.id,
       householdId: row.householdId,
       name: row.name,
-      type: row.type as 'bank' | 'ewallet' | 'cash' | 'pocket',
+      type: (row.type === 'investment' || row.type === 'cash' || row.type === 'ewallet' ? row.type : 'bank') as
+        | 'bank'
+        | 'investment'
+        | 'cash'
+        | 'ewallet',
+      providerId: row.providerId ?? null,
+      providerName: row.providerName ?? null,
+      isDedicatedPocket: Boolean(row.isDedicatedPocket),
       ownerUserId: row.ownerUserId,
       openingBalance: row.openingBalance,
       openingDate: row.openingDate,

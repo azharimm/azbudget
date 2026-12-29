@@ -227,6 +227,9 @@ export const accounts = sqliteTable(
       .references(() => households.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     type: text('type').notNull(),
+    providerId: text('provider_id'),
+    providerName: text('provider_name'),
+    isDedicatedPocket: integer('is_dedicated_pocket').notNull().default(0),
     ownerUserId: text('owner_user_id').references(() => users.id),
     openingBalance: integer('opening_balance').notNull().default(0),
     openingDate: text('opening_date').notNull(),
@@ -242,7 +245,12 @@ export const accounts = sqliteTable(
   (table) => [
     index('accounts_household_status_idx').on(table.householdId, table.status),
     index('accounts_household_type_idx').on(table.householdId, table.type),
-    check('accounts_type_check', sql`${table.type} IN ('bank', 'ewallet', 'cash', 'pocket')`),
+    check('accounts_type_check', sql`${table.type} IN ('bank', 'investment', 'cash', 'ewallet')`),
+    check('accounts_dedicated_pocket_check', sql`${table.isDedicatedPocket} IN (0, 1)`),
+    check(
+      'accounts_dedicated_pocket_type_check',
+      sql`${table.isDedicatedPocket} = 0 OR ${table.type} <> 'investment'`,
+    ),
     check('accounts_status_check', sql`${table.status} IN ('active', 'archived')`),
     check('accounts_opening_balance_check', sql`${table.openingBalance} BETWEEN 0 AND ${LIMIT}`),
     check('accounts_opening_date_check', sql`${table.openingDate} ${sql.raw(DATE_GLOB)}`),

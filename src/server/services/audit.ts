@@ -276,6 +276,7 @@ function formatFieldValue(field: string, value: unknown): string | null {
   }
   if (typeof value === 'string') {
     if (!value.trim()) return null
+    if (field === 'type' && value === 'investment') return 'Investasi'
     if (field === 'type' && value === 'pocket') return 'Kantong khusus'
     if (VALUE_LABELS[value]) return VALUE_LABELS[value]
     return value
