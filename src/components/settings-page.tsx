@@ -1,13 +1,20 @@
-import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { AuditTrailPanel } from '@/components/audit-panel'
 import { Icon } from '@/components/icon'
-import { useLocale } from '@/components/providers/locale-provider'
 import { useSession } from '@/components/providers/session-provider'
 import { useSync } from '@/components/providers/sync-provider'
+import { useTheme } from '@/components/providers/theme-provider'
 import { useToast } from '@/components/providers/toast-provider'
+import { ExportPanel, ImportPanel } from '@/components/settings/export-import-panel'
+import {
+  InstallAppSheet,
+  LogoutConfirmSheet,
+  RevokeMemberSheet,
+} from '@/components/settings/settings-sheets'
+import { SpreadsheetMapPanel } from '@/components/settings/spreadsheet-map-panel'
+import { SyncPanel } from '@/components/settings/sync-panel'
 import { SyncStatusBanners, SyncStatusChip } from '@/components/sync-status-chip'
-import { ThemeToggle } from '@/components/theme-toggle'
-import { Modal } from '@/components/ui/modal'
 import { apiFetch, copyText, errorMessage } from '@/lib/api'
 import { initialsOf, memberRoleLabel } from '@/lib/people'
 import { TIMEZONE_OPTIONS } from '@/lib/timezones'
@@ -22,6 +29,11 @@ import {
   type HouseholdEmptyStatus,
   type ImportPreviewResponse,
 } from '@/shared/phase6'
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
 
 function triggerBrowserDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType })
@@ -48,21 +60,38 @@ function formatDateTime(iso: string, timeZone: string): string {
 function invitationStatusMeta(status: InvitationStatus): { label: string; className: string } {
   switch (status) {
     case 'active':
-      return { label: 'Aktif', className: 'badge ok' }
+      return { label: 'Aktif', className: 'bdg g' }
     case 'expired':
-      return { label: 'Kedaluwarsa', className: 'badge warn' }
+      return { label: 'Kedaluwarsa', className: 'bdg w' }
     case 'used':
-      return { label: 'Sudah dipakai', className: 'badge' }
+      return { label: 'Sudah dipakai', className: 'bdg' }
     default:
-      return { label: 'Dicabut', className: 'badge danger' }
+      return { label: 'Dicabut', className: 'bdg r' }
   }
 }
 
+const SECTION_TITLES: Record<string, string> = {
+  anggota: 'Anggota',
+  zona: 'Zona waktu & ruang',
+  preferensi: 'Preferensi',
+  ekspor: 'Ekspor & cadangan',
+  impor: 'Impor cadangan',
+  peta: 'Petakan spreadsheet',
+  sinkron: 'Sinkronisasi',
+  riwayat: 'Riwayat perubahan',
+  privasi: 'Privasi',
+  sesi: 'Sesi perangkat',
+  'hapus-ruang': 'Hapus ruang keluarga',
+  'hapus-akun': 'Hapus akun pribadi',
+}
+
 export function SettingsPage() {
-  const { t } = useLocale()
+  const { section } = useSearch({ from: '/pengaturan' })
   const { me, refresh, signOut } = useSession()
+  const { preference: themePreference, setPreference: setThemePreference } = useTheme()
   const {
     isOnline,
+    syncStatus,
     outbox,
     conflicts,
     syncNow,
@@ -71,8 +100,6 @@ export function SettingsPage() {
   } = useSync()
   const navigate = useNavigate()
   const toast = useToast()
-  const backupSectionRef = useRef<HTMLElement | null>(null)
-  const importFileInputRef = useRef<HTMLInputElement | null>(null)
 
   const userName = me?.user.name ?? ''
   const userEmail = me?.user.email ?? ''
@@ -102,10 +129,13 @@ export function SettingsPage() {
   const [removing, setRemoving] = useState(false)
   const [membersError, setMembersError] = useState<string | null>(null)
 
+  const [logoutSheetOpen, setLogoutSheetOpen] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutError, setLogoutError] = useState<string | null>(null)
-  const [logoutPendingOpen, setLogoutPendingOpen] = useState(false)
-  const [logoutPendingError, setLogoutPendingError] = useState<string | null>(null)
+
+  const [installSheetOpen, setInstallSheetOpen] = useState(false)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [installedApp, setInstalledApp] = useState(false)
 
   const [emptyStatus, setEmptyStatus] = useState<HouseholdEmptyStatus | null>(null)
   const [exporting, setExporting] = useState<'json' | 'csv-tx' | 'csv-budget' | null>(null)
@@ -117,7 +147,6 @@ export function SettingsPage() {
   const [importBusy, setImportBusy] = useState<'preview' | 'commit' | null>(null)
   const [importSuccess, setImportSuccess] = useState<string | null>(null)
 
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deletingSpace, setDeletingSpace] = useState(false)
@@ -151,7 +180,31 @@ export function SettingsPage() {
     }
   }, [isOwner])
 
+  useEffect(() => {
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault()
+      setDeferredInstallPrompt(event as BeforeInstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+  }, [])
+
   if (!me) return null
+
+  const formatZone = me.membership?.household.timezone ?? timezone
+  const pendingCount = outbox.length + conflicts.length
+  const partner = members.find((m) => m.userId !== me.user.id) ?? null
+  const timezoneOptions = TIMEZONE_OPTIONS.some((option) => option.value === timezone)
+    ? TIMEZONE_OPTIONS
+    : [...TIMEZONE_OPTIONS, { value: timezone, label: timezone }]
+
+  const syncSummaryText = (() => {
+    if (conflicts.length > 0) return `${conflicts.length} konflik perlu ditinjau`
+    if (!isOnline) return outbox.length > 0 ? `Offline · ${outbox.length} antrean` : 'Offline'
+    if (syncStatus === 'error') return 'Sinkron gagal'
+    if (outbox.length > 0) return `${outbox.length} menunggu sinkron`
+    return 'Tersinkron'
+  })()
 
   async function handleProfileSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -258,7 +311,10 @@ export function SettingsPage() {
 
   async function handleCopyInvite(url: string) {
     const ok = await copyText(url)
-    toast.show(ok ? 'Tautan undangan disalin' : 'Gagal menyalin tautan. Salin manual dari kolom tautan.', ok ? 'copy' : 'alert-circle')
+    toast.show(
+      ok ? 'Tautan undangan disalin' : 'Gagal menyalin tautan. Salin manual dari kolom tautan.',
+      ok ? 'copy' : 'alert-circle',
+    )
   }
 
   async function handleConfirmRemove() {
@@ -290,28 +346,18 @@ export function SettingsPage() {
     }
   }
 
-  async function handleLogoutClick() {
-    if (loggingOut) return
-    if (outbox.length > 0 || conflicts.length > 0) {
-      setLogoutPendingError(null)
-      setLogoutPendingOpen(true)
-      return
-    }
-    await performSignOut()
-  }
-
   async function handleSyncAndLogout() {
     if (loggingOut) return
-    setLogoutPendingError(null)
+    setLogoutError(null)
     if (!isOnline) {
-      setLogoutPendingError('Perangkat sedang offline. Ekspor perubahan tertunda terlebih dahulu atau tunggu koneksi.')
+      setLogoutError('Perangkat sedang offline. Ekspor perubahan tertunda terlebih dahulu atau tunggu koneksi.')
       return
     }
     setLoggingOut(true)
     try {
       const summary = await syncNow()
       if (summary.conflictCount > 0 || summary.rejectedCount > 0 || !summary.ok) {
-        setLogoutPendingError(
+        setLogoutError(
           summary.conflictCount > 0
             ? 'Ada konflik dua perangkat yang perlu diselesaikan dulu sebelum keluar, atau ekspor draf terlebih dahulu.'
             : 'Sebagian antrean belum berhasil disinkronkan. Ekspor perubahan tertunda sebelum keluar.',
@@ -319,11 +365,11 @@ export function SettingsPage() {
         setLoggingOut(false)
         return
       }
-      setLogoutPendingOpen(false)
+      setLogoutSheetOpen(false)
       await signOut()
       await navigate({ to: '/', replace: true })
     } catch (error) {
-      setLogoutPendingError(errorMessage(error))
+      setLogoutError(errorMessage(error))
       setLoggingOut(false)
     }
   }
@@ -334,10 +380,17 @@ export function SettingsPage() {
     toast.show('Perubahan tertunda diekspor (JSON)', 'download')
   }
 
-  async function handleDiscardAndLogout() {
-    if (loggingOut) return
-    setLogoutPendingOpen(false)
-    await performSignOut()
+  async function handleInstallApp() {
+    if (deferredInstallPrompt) {
+      await deferredInstallPrompt.prompt()
+      const choice = await deferredInstallPrompt.userChoice
+      if (choice.outcome === 'accepted') {
+        setInstalledApp(true)
+        setDeferredInstallPrompt(null)
+      }
+      return
+    }
+    setInstallSheetOpen(false)
   }
 
   async function handleExport(kind: 'json' | 'csv-tx' | 'csv-budget') {
@@ -408,7 +461,7 @@ export function SettingsPage() {
         body: text,
       })
       const payload = (await response.json()) as ImportPreviewResponse & {
-        error?: { code?: string; message?: string; details?: Record<string, unknown> }
+        error?: { code?: string; message?: string }
       }
       if (!response.ok) {
         const msg =
@@ -447,9 +500,7 @@ export function SettingsPage() {
       await syncNow()
     } catch (error) {
       setImportPreview(null)
-      setImportError(
-        `${errorMessage(error)} Ruang tujuan tetap utuh tanpa data separuh.`,
-      )
+      setImportError(`${errorMessage(error)} Ruang tujuan tetap utuh tanpa data separuh.`)
     } finally {
       setImportBusy(null)
     }
@@ -466,7 +517,6 @@ export function SettingsPage() {
         body: { confirmationText: deleteConfirmText.trim() },
       })
       await clearPartitionForLogout()
-      setDeleteModalOpen(false)
       toast.show('Ruang keluarga dihapus', 'trash-2')
       await refresh()
       await navigate({ to: '/onboarding', replace: true })
@@ -476,311 +526,334 @@ export function SettingsPage() {
     }
   }
 
-  const timezoneOptions = TIMEZONE_OPTIONS.some((option) => option.value === timezone)
-    ? TIMEZONE_OPTIONS
-    : [...TIMEZONE_OPTIONS, { value: timezone, label: timezone }]
-  const formatZone = me.membership?.household.timezone ?? timezone
+  const activeTitle = section ? (SECTION_TITLES[section] ?? 'Pengaturan') : null
 
   return (
-    <div data-testid="settings-page">
-      <div className="topbar">
-        <div>
-          <h1>{t('Settings & Data', 'Pengaturan & Data')}</h1>
-          <p className="topbar-sub">
-            {t(
-              `${members.length}-member family access, profile, timezone, and private partner invitations.`,
-              `${members.length} anggota ruang keluarga, profil, zona waktu, dan undangan privat pasangan.`,
-            )}
-          </p>
-        </div>
-        <div className="topbar-acts">
+    <div className="col" data-testid="settings-page">
+      {activeTitle ? (
+        <div className="hrow">
+          <Link className="btn ghost sm3" to="/pengaturan" search={{}}>
+            <Icon name="arrow-left" size="s" />
+            Pengaturan
+          </Link>
+          <span className="grow b">{activeTitle}</span>
           <SyncStatusChip timezone={formatZone} testId="settings-sync-chip" />
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void handleLogoutClick()}
-            disabled={loggingOut}
-            data-testid="logout-button"
-          >
-            <Icon name="log-out" />
-            {loggingOut ? t('Signing out...', 'Keluar...') : t('Sign out', 'Keluar')}
-          </button>
         </div>
-      </div>
-
-      <div className="stack" style={{ marginBottom: 'var(--s4)' }}>
-        <SyncStatusBanners timezone={formatZone} />
-      </div>
-
-      {logoutError ? (
-        <div className="banner danger" role="alert" style={{ marginBottom: 'var(--s4)' }}>
-          <Icon name="alert-circle" />
-          <div>{logoutError}</div>
+      ) : (
+        <div className="hrow">
+          <span className="lbl">Pengaturan &amp; Data</span>
+          <SyncStatusChip timezone={formatZone} testId="settings-sync-chip" />
         </div>
+      )}
+
+      <SyncStatusBanners timezone={formatZone} />
+
+      {!section ? (
+        <>
+          <div className="card flush">
+            <div className="row">
+              <span className="av" aria-hidden="true">
+                {initialsOf(userName)}
+              </span>
+              <div className="grow">
+                <div className="rt">{userName}</div>
+                <div className="rs">
+                  {userEmail} · {householdNameValue}
+                </div>
+              </div>
+              <Link className="btn sec2 sm3" to="/pengaturan" search={{ section: 'preferensi' }}>
+                Ubah
+              </Link>
+            </div>
+          </div>
+
+          <div className="sec">
+            <h2>Ruang keluarga</h2>
+          </div>
+          <div className="card flush">
+            <Link className="row" to="/pengaturan" search={{ section: 'anggota' }} data-testid="nav-anggota">
+              <span className="tile g">
+                <Icon name="users" />
+              </span>
+              <div className="grow">
+                <div className="rt">Anggota</div>
+                <div className="rs">{members.length} dari 2 anggota</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'zona' }} data-testid="nav-zona">
+              <span className="tile g">
+                <Icon name="globe" />
+              </span>
+              <div className="grow">
+                <div className="rt">Zona waktu &amp; ruang</div>
+                <div className="rs">{householdTimezoneValue}</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'preferensi' }} data-testid="nav-preferensi">
+              <span className="tile g">
+                <Icon name="sun-moon" />
+              </span>
+              <div className="grow">
+                <div className="rt">Preferensi</div>
+                <div className="rs">Tema dan bahasa</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+          </div>
+
+          <div className="sec">
+            <h2>Data</h2>
+          </div>
+          <div className="card flush">
+            <Link className="row" to="/pengaturan" search={{ section: 'ekspor' }} data-testid="nav-ekspor">
+              <span className="tile a">
+                <Icon name="download" />
+              </span>
+              <div className="grow">
+                <div className="rt">Ekspor &amp; cadangan</div>
+                <div className="rs">JSON atau CSV</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'impor' }} data-testid="nav-impor">
+              <span className="tile a">
+                <Icon name="upload" />
+              </span>
+              <div className="grow">
+                <div className="rt">Impor cadangan</div>
+                <div className="rs">Ke ruang baru yang kosong</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'peta' }} data-testid="nav-peta">
+              <span className="tile a">
+                <Icon name="table" />
+              </span>
+              <div className="grow">
+                <div className="rt">Pindah dari spreadsheet</div>
+                <div className="rs">Pemetaan manual awal</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'riwayat' }} data-testid="nav-riwayat">
+              <span className="tile a">
+                <Icon name="history" />
+              </span>
+              <div className="grow">
+                <div className="rt">Riwayat perubahan</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'sinkron' }} data-testid="nav-sinkron">
+              <span className="tile a">
+                <Icon name="refresh-cw" />
+              </span>
+              <div className="grow">
+                <div className="rt">Sinkronisasi</div>
+                <div className="rs">{syncSummaryText}</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+          </div>
+
+          <div className="sec">
+            <h2>Keamanan</h2>
+          </div>
+          <div className="card flush">
+            <Link className="row" to="/pengaturan" search={{ section: 'privasi' }} data-testid="nav-privasi">
+              <span className="tile i">
+                <Icon name="shield-check" />
+              </span>
+              <div className="grow">
+                <div className="rt">Privasi</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <Link className="row" to="/pengaturan" search={{ section: 'sesi' }} data-testid="nav-sesi">
+              <span className="tile i">
+                <Icon name="monitor" />
+              </span>
+              <div className="grow">
+                <div className="rt">Sesi perangkat</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            <button
+              type="button"
+              className="row"
+              style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, cursor: 'pointer' }}
+              onClick={() => setInstallSheetOpen(true)}
+              data-testid="nav-pasang"
+            >
+              <span className="tile i">
+                <Icon name="smartphone" />
+              </span>
+              <div className="grow">
+                <div className="rt">Pasang aplikasi</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </button>
+          </div>
+
+          <div className="sec">
+            <h2>Akun</h2>
+          </div>
+          <div className="card flush">
+            <button
+              type="button"
+              className="row"
+              style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, cursor: 'pointer' }}
+              onClick={() => {
+                setLogoutError(null)
+                setLogoutSheetOpen(true)
+              }}
+              data-testid="signout-button"
+            >
+              <span className="tile">
+                <Icon name="log-out" />
+              </span>
+              <div className="grow">
+                <div className="rt">Keluar</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </button>
+            <Link className="row" to="/pengaturan" search={{ section: 'hapus-akun' }} data-testid="nav-hapus-akun">
+              <span className="tile r">
+                <Icon name="user-x" />
+              </span>
+              <div className="grow">
+                <div className="rt">
+                  <span className="neg">Hapus akun pribadi</span>
+                </div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            {isOwner ? (
+              <Link
+                className="row"
+                to="/pengaturan"
+                search={{ section: 'hapus-ruang' }}
+                data-testid="delete-space-open"
+              >
+                <span className="tile r">
+                  <Icon name="trash-2" />
+                </span>
+                <div className="grow">
+                  <div className="rt">
+                    <span className="neg">Hapus ruang keluarga</span>
+                  </div>
+                </div>
+                <Icon name="chevron-right" size="s" className="chev" />
+              </Link>
+            ) : null}
+          </div>
+        </>
       ) : null}
 
-      <section className="cols-2">
-        <div className="stack">
-          <article className="card pad stack">
-            <div className="sec-head" style={{ marginBottom: 0 }}>
-              <h2>
-                {t('Family members', 'Anggota ruang keluarga')} ({members.length} / 2)
-              </h2>
-              <span className="badge ok">{t('Active', 'Aktif')}</span>
+      {section === 'anggota' ? (
+        <div className="col" data-testid="members-card">
+          {membersError ? (
+            <div className="ban r" role="alert">
+              <Icon name="alert-circle" />
+              <div className="grow">{membersError}</div>
             </div>
-            {membersError ? (
-              <div className="banner danger" role="alert">
-                <Icon name="alert-circle" />
-                <div>{membersError}</div>
-              </div>
-            ) : null}
-            <div className="rows">
-              {members.map((member) => {
-                const isSelf = member.userId === me.user.id
-                return (
-                  <div className="row" key={member.userId} data-testid="settings-member-row">
-                    <span className={member.role === 'owner' ? 'avatar' : 'avatar partner'} aria-hidden="true">
-                      {initialsOf(member.name)}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <b>{member.name}</b>
-                      <small className="mono" style={{ overflowWrap: 'anywhere' }}>
-                        {member.email} · {memberRoleLabel(member.role)}
-                      </small>
+          ) : null}
+
+          <div className="card flush">
+            {members.map((member, index) => {
+              const isSelf = member.userId === me.user.id
+              return (
+                <div className="row" key={member.userId} data-testid="member-row">
+                  <span className={index === 0 ? 'av' : 'av a'} aria-hidden="true">
+                    {initialsOf(member.name)}
+                  </span>
+                  <div className="grow">
+                    <div className="rt">
+                      {member.name}
+                      {isSelf ? ' (kamu)' : ''}
                     </div>
-                    <span className={isSelf ? 'badge accent' : 'badge ok'}>
-                      {isSelf ? t('You', 'Anda') : t('Active', 'Aktif')}
-                    </span>
-                    {isOwner && !isSelf ? (
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        style={{ color: 'var(--danger)' }}
-                        onClick={() => setMemberToRemove(member)}
-                        data-testid="remove-member"
-                      >
-                        {t('Revoke', 'Cabut')}
-                      </button>
-                    ) : (
-                      <span />
-                    )}
+                    <div className="rs">
+                      {member.email} · {memberRoleLabel(member.role)}
+                    </div>
                   </div>
-                )
-              })}
-            </div>
-            {members.length < 2 ? (
-              <small className="muted">
-                {t(
-                  'This space has one member. Create a private invitation link so your partner can join.',
-                  'Ruang ini baru memiliki satu anggota. Buat tautan undangan privat agar pasangan bisa bergabung.',
-                )}
-              </small>
-            ) : (
-              <small className="muted">
-                {t(
-                  'Revoking access blocks server requests on their next call; copies already exported cannot be recalled.',
-                  'Pencabutan akses menghentikan permintaan server berikutnya; salinan yang sudah diekspor tidak dapat ditarik kembali.',
-                )}
-              </small>
-            )}
-          </article>
+                  <div className="rr">
+                    <span className="bdg g">Aktif</span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
 
-          <article className="card pad stack">
-            <div className="sec-head" style={{ marginBottom: 0 }}>
-              <h2>{t('Profile & preferences', 'Profil & preferensi')}</h2>
-              <span className="badge accent">{t('Google account', 'Akun Google')}</span>
-            </div>
-            {profileError ? (
-              <div className="banner danger" role="alert">
-                <Icon name="alert-circle" />
-                <div>{profileError}</div>
-              </div>
-            ) : null}
-            <form className="stack" onSubmit={(event) => void handleProfileSave(event)}>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="set-name">{t('Display name', 'Nama tampilan')}</label>
-                  <input
-                    id="set-name"
-                    className="input"
-                    value={profileName}
-                    onChange={(event) => setProfileName(event.target.value)}
-                    maxLength={80}
-                    autoComplete="name"
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="set-email">{t('Email (from Google)', 'Email (dari Google)')}</label>
-                  <input id="set-email" className="input mono" value={userEmail} readOnly disabled />
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button
-                  type="submit"
-                  className="btn primary"
-                  disabled={profileSaving}
-                  data-testid="save-profile"
-                >
-                  <Icon name="check" />
-                  {profileSaving ? t('Saving...', 'Menyimpan...') : t('Save profile', 'Simpan profil')}
-                </button>
-              </div>
-            </form>
-            <div className="bcard-foot">
-              <span>{t('Appearance theme', 'Tema tampilan')}</span>
-              <ThemeToggle />
-            </div>
-            <div className="bcard-foot">
-              <span>{t('Timezone & currency', 'Zona waktu & mata uang')}</span>
-              <span className="mono">{formatZone} · IDR (Rp)</span>
-            </div>
-            <div className="bcard-foot">
-              <span>{t('Interface language', 'Bahasa antarmuka')}</span>
-              <span className="badge">{t('Indonesian · MVP', 'Indonesia · MVP')}</span>
-            </div>
-            <small className="muted">
-              {t(
-                'Theme preference is stored on this device. MVP interface language is Indonesian.',
-                'Preferensi tema tersimpan di perangkat ini. Bahasa antarmuka MVP adalah Indonesia.',
-              )}
-            </small>
-          </article>
+          <p className="note">
+            <Icon name="info" size="s" />
+            <span>
+              {members.length} dari 2 anggota. Keduanya bisa mengelola budget dan catatan. Pembuat ruang mengelola
+              undangan.
+            </span>
+          </p>
 
-          <article className="card pad stack">
-            <div className="sec-head" style={{ marginBottom: 0 }}>
-              <h2>{t('Family space', 'Ruang keluarga')}</h2>
-              <span className={isOwner ? 'badge ok' : 'badge'}>
-                {isOwner ? t('Space creator', 'Pembuat ruang') : t('Member', 'Anggota')}
-              </span>
-            </div>
-            {!isOwner ? (
-              <p className="muted" style={{ fontSize: 13 }}>
-                {t(
-                  'Only the space creator can change the household name and timezone.',
-                  'Hanya pembuat ruang yang dapat mengubah nama dan zona waktu ruang keluarga.',
-                )}
-              </p>
-            ) : null}
-            {householdError ? (
-              <div className="banner danger" role="alert">
-                <Icon name="alert-circle" />
-                <div>{householdError}</div>
-              </div>
-            ) : null}
-            <form className="stack" onSubmit={(event) => void handleHouseholdSave(event)}>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="set-household-name">{t('Family space name', 'Nama ruang keluarga')}</label>
-                  <input
-                    id="set-household-name"
-                    className="input"
-                    value={householdName}
-                    onChange={(event) => setHouseholdName(event.target.value)}
-                    maxLength={80}
-                    disabled={!isOwner}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="set-household-tz">{t('Period & timezone', 'Periode & zona waktu')}</label>
-                  <select
-                    id="set-household-tz"
-                    className="input"
-                    value={timezone}
-                    onChange={(event) => setTimezone(event.target.value)}
-                    disabled={!isOwner}
-                  >
-                    {timezoneOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              {isOwner ? (
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="submit"
-                    className="btn primary"
-                    disabled={householdSaving}
-                    data-testid="save-household"
-                  >
-                    <Icon name="check" />
-                    {householdSaving ? t('Saving...', 'Menyimpan...') : t('Save space', 'Simpan ruang')}
-                  </button>
-                </div>
-              ) : null}
-            </form>
-          </article>
-        </div>
+          {isOwner && partner ? (
+            <button
+              type="button"
+              className="btn danger2"
+              disabled={removing}
+              data-testid={`remove-member-${partner.userId}`}
+              onClick={() => setMemberToRemove(partner)}
+            >
+              Cabut akses {partner.name}
+            </button>
+          ) : null}
 
-        <div className="stack">
           {isOwner ? (
-            <article className="card pad stack" data-testid="invitations-card">
-              <div className="sec-head" style={{ marginBottom: 0 }}>
-                <h2>{t('Partner invitations', 'Undangan pasangan')}</h2>
-                <span className="badge accent">{t('One-time · 48h', '1x pakai · 48 jam')}</span>
+            <div className="card" data-testid="invitations-card">
+              <div className="hrow">
+                <h2>Undangan pasangan</h2>
+                <span className="bdg a">1x pakai · 48 jam</span>
               </div>
-              <p className="muted" style={{ fontSize: 13 }}>
-                {t(
-                  'Create a private link for your partner. The link is shown only once when created; it can be accepted once before it expires.',
-                  'Buat tautan privat untuk pasangan. Tautan hanya ditampilkan sekali saat dibuat dan hanya bisa diterima satu kali sebelum kedaluwarsa.',
-                )}
-              </p>
-              {inviteError ? (
-                <div className="banner danger" role="alert">
-                  <Icon name="alert-circle" />
-                  <div>{inviteError}</div>
-                </div>
-              ) : null}
-              <form className="stack-sm" onSubmit={(event) => void handleCreateInvite(event)}>
-                <div className="field">
-                  <label htmlFor="invite-email">{t('Partner email (optional)', 'Email pasangan (opsional)')}</label>
-                  <input
-                    id="invite-email"
-                    className="input"
-                    type="email"
-                    inputMode="email"
-                    placeholder="pasangan@contoh.com"
-                    value={inviteEmail}
-                    onChange={(event) => setInviteEmail(event.target.value)}
-                    autoComplete="off"
-                    data-testid="invite-email"
-                  />
-                  <small className="muted" style={{ fontSize: 11 }}>
-                    {t(
-                      'If filled, only the Google account with this email can accept.',
-                      'Bila diisi, hanya akun Google dengan email ini yang bisa menerima.',
-                    )}
-                  </small>
-                </div>
-                <div>
-                  <button
-                    type="submit"
-                    className="btn primary"
-                    disabled={creatingInvite}
-                    data-testid="create-invite"
-                  >
-                    <Icon name="plus" />
-                    {creatingInvite
-                      ? t('Creating...', 'Membuat...')
-                      : t('Create invite link', 'Buat tautan undangan')}
+              {members.length >= 2 ? (
+                <p className="sm muted">Undangan tidak tersedia karena ruang sudah penuh.</p>
+              ) : (
+                <form className="col" style={{ gap: 12 }} onSubmit={(event) => void handleCreateInvite(event)}>
+                  {inviteError ? (
+                    <div className="ban r" role="alert">
+                      <Icon name="alert-circle" />
+                      <div className="grow">{inviteError}</div>
+                    </div>
+                  ) : null}
+                  <div className="f">
+                    <label className="fl" htmlFor="invite-email">
+                      Email pasangan (opsional)
+                    </label>
+                    <input
+                      id="invite-email"
+                      className="in"
+                      type="email"
+                      inputMode="email"
+                      placeholder="pasangan@contoh.com"
+                      value={inviteEmail}
+                      onChange={(event) => setInviteEmail(event.target.value)}
+                      autoComplete="off"
+                      data-testid="invite-email"
+                    />
+                    <span className="xs muted">
+                      Bila diisi, hanya akun Google dengan email ini yang bisa menerima.
+                    </span>
+                  </div>
+                  <button type="submit" className="btn" disabled={creatingInvite} data-testid="create-invite">
+                    <Icon name="user-plus" />
+                    {creatingInvite ? 'Membuat...' : 'Buat tautan undangan'}
                   </button>
-                </div>
-              </form>
+                </form>
+              )}
 
               {latestInvite ? (
-                <div
-                  className="card"
-                  style={{ padding: 14, background: 'var(--card-2)', display: 'grid', gap: 8 }}
-                  data-testid="latest-invite"
-                >
-                  <small className="muted">
-                    {t('New invite link (shown only now)', 'Tautan undangan baru (hanya tampil sekarang)')}
-                  </small>
+                <div className="card tint" data-testid="latest-invite">
+                  <span className="xs muted">Tautan undangan baru (hanya tampil sekarang)</span>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <input
-                      className="input mono"
+                      className="in num"
                       style={{ flex: 1, minWidth: 180 }}
                       readOnly
                       value={latestInvite.url}
@@ -789,29 +862,23 @@ export function SettingsPage() {
                     />
                     <button
                       type="button"
-                      className="btn"
+                      className="btn sec2"
                       onClick={() => void handleCopyInvite(latestInvite.url)}
                     >
                       <Icon name="copy" />
-                      {t('Copy', 'Salin')}
+                      Salin
                     </button>
                   </div>
-                  <small className="muted">
+                  <span className="xs muted">
                     Berlaku sampai {formatDateTime(latestInvite.expiresAt, formatZone)}.
-                  </small>
+                  </span>
                 </div>
               ) : null}
 
               {invitesLoading ? (
-                <p className="muted" style={{ fontSize: 13 }}>
-                  {t('Loading invitations...', 'Memuat undangan...')}
-                </p>
-              ) : invitations.length === 0 ? (
-                <p className="muted" style={{ fontSize: 13 }} data-testid="invitations-empty">
-                  {t('No invitations yet.', 'Belum ada undangan.')}
-                </p>
-              ) : (
-                <div className="rows">
+                <p className="sm muted">Memuat undangan...</p>
+              ) : invitations.length > 0 ? (
+                <div className="card flush">
                   {invitations.map((invitation) => {
                     const meta = invitationStatusMeta(invitation.status)
                     return (
@@ -821,492 +888,437 @@ export function SettingsPage() {
                         data-testid="invitation-row"
                         data-status={invitation.status}
                       >
-                        <div className="thumb">
+                        <span className="tile">
                           <Icon name={invitation.email ? 'users' : 'link'} />
+                        </span>
+                        <div className="grow">
+                          <div className="rt">{invitation.email ?? 'Tautan terbuka'}</div>
+                          <div className="rs">
+                            Dibuat {formatDateTime(invitation.createdAt, formatZone)} · kedaluwarsa{' '}
+                            {formatDateTime(invitation.expiresAt, formatZone)}
+                          </div>
                         </div>
-                        <div style={{ minWidth: 0 }}>
-                          <b>{invitation.email ?? t('Open link', 'Tautan terbuka')}</b>
-                          <small>
-                            {t('Created', 'Dibuat')} {formatDateTime(invitation.createdAt, formatZone)} ·{' '}
-                            {t('expires', 'kedaluwarsa')} {formatDateTime(invitation.expiresAt, formatZone)}
-                          </small>
+                        <div className="rr">
+                          <span className={meta.className}>{meta.label}</span>
+                          {invitation.status === 'active' ? (
+                            <button
+                              type="button"
+                              className="btn ghost sm3"
+                              onClick={() => void handleRevokeInvite(invitation.id)}
+                              disabled={revokingId === invitation.id}
+                              data-testid={`revoke-invite-${invitation.id}`}
+                            >
+                              {revokingId === invitation.id ? 'Mencabut...' : 'Cabut'}
+                            </button>
+                          ) : null}
                         </div>
-                        <span className={meta.className}>{meta.label}</span>
-                        {invitation.status === 'active' ? (
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            style={{ color: 'var(--danger)' }}
-                            onClick={() => void handleRevokeInvite(invitation.id)}
-                            disabled={revokingId === invitation.id}
-                            data-testid={`revoke-invite-${invitation.id}`}
-                          >
-                            {revokingId === invitation.id
-                              ? t('Revoking...', 'Mencabut...')
-                              : t('Revoke', 'Cabut')}
-                          </button>
-                        ) : (
-                          <span />
-                        )}
                       </div>
                     )
                   })}
                 </div>
-              )}
-            </article>
-          ) : null}
-
-          <article className="card pad stack">
-            <h2>{t('Privacy & data boundaries', 'Privasi & batas data')}</h2>
-            <div className="banner info">
-              <Icon name="shield-check" />
-              <div style={{ fontSize: 13 }}>
-                <b>{t('Honest privacy disclosures', 'Keterbukaan privasi')}</b>
-                <ul style={{ margin: '6px 0 0 18px', padding: 0, display: 'grid', gap: 4 }}>
-                  <li>
-                    {t(
-                      'All data in this family space is visible to both active members.',
-                      'Seluruh data di ruang keluarga ini terlihat oleh kedua anggota aktif.',
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      'No public share links for financial dashboards.',
-                      'Tidak ada tautan publik untuk melihat dashboard keuangan.',
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      'No end-to-end encryption claim; architecture and self-hosting decisions remain proposals.',
-                      'Belum ada klaim E2EE; keputusan arsitektur dan self-host masih usulan.',
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      'Google sign-in only requests basic identity; AzBudget never reads Sheets, Drive, or Keep.',
-                      'Login Google hanya meminta identitas dasar; AzBudget tidak membaca Sheets, Drive, atau Keep.',
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      'Versioned JSON/CSV export, empty-space restore, and space deletion are available below; browser cache is not a replacement for backups.',
-                      'Ekspor JSON/CSV berversi, impor ke ruang kosong, dan hapus ruang tersedia di bawah; cache perangkat bukan pengganti cadangan.',
-                    )}
-                  </li>
-                </ul>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => backupSectionRef.current?.scrollIntoView({ behavior: 'smooth' })}
-              >
-                <Icon name="download" />
-                Ekspor &amp; cadangan
-              </button>
-              {isOwner ? (
-                <button
-                  type="button"
-                  className="btn danger"
-                  data-testid="delete-space-open"
-                  disabled={!isOnline}
-                  onClick={() => {
-                    setDeleteConfirmText('')
-                    setDeleteError(null)
-                    setDeleteModalOpen(true)
-                  }}
-                >
-                  <Icon name="trash-2" />
-                  Hapus ruang
-                </button>
               ) : null}
             </div>
-          </article>
+          ) : null}
         </div>
-      </section>
+      ) : null}
 
-      <section
-        ref={backupSectionRef}
-        className="cols-2"
-        style={{ marginTop: 'var(--s5)' }}
-        data-testid="backup-section"
-      >
-        <article className="card pad stack">
-          <div className="sec-head" style={{ marginBottom: 0 }}>
-            <h2>Ekspor data ruang keluarga</h2>
-            <span className="badge accent">JSON v1 &amp; CSV</span>
-          </div>
-          <div className="banner warn" style={{ padding: '10px 12px' }}>
-            <Icon name="triangle-alert" />
-            <small>
-              File ekspor memuat informasi keuangan keluarga yang sensitif. Token sesi, cookie, dan rahasia
-              aplikasi tidak pernah ikut diekspor.
-            </small>
-          </div>
-          {exportError ? (
-            <div className="banner danger" role="alert">
-              <Icon name="alert-circle" />
-              <div>{exportError}</div>
-            </div>
-          ) : null}
-          <div className="rows">
-            <div className="row">
-              <div className="thumb">
-                <Icon name="database" />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <b>azbudget-backup-v1.json</b>
-                <small>
-                  Cadangan penuh berversi (rekening, budget, revisi, pendanaan, transaksi, snapshot, tujuan, aset,
-                  kewajiban, review)
-                </small>
-              </div>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={!isOnline || exporting !== null}
-                data-testid="export-json-button"
-                onClick={() => void handleExport('json')}
-              >
-                <Icon name="download" />
-                {exporting === 'json' ? 'Mengunduh...' : 'JSON'}
-              </button>
-            </div>
-            <div className="row">
-              <div className="thumb">
-                <Icon name="file-text" />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <b>azbudget-transaksi.csv</b>
-                <small>Untuk olah spreadsheet — BUKAN cadangan pemulihan penuh</small>
-              </div>
-              <button
-                type="button"
-                className="btn"
-                disabled={!isOnline || exporting !== null}
-                data-testid="export-csv-transactions"
-                onClick={() => void handleExport('csv-tx')}
-              >
-                <Icon name="file-down" />
-                {exporting === 'csv-tx' ? 'Mengunduh...' : 'CSV Transaksi'}
-              </button>
-            </div>
-            <div className="row">
-              <div className="thumb">
-                <Icon name="file-text" />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <b>azbudget-budget.csv</b>
-                <small>Ringkasan pos &amp; realisasi budget untuk spreadsheet — BUKAN cadangan penuh</small>
-              </div>
-              <button
-                type="button"
-                className="btn"
-                disabled={!isOnline || exporting !== null}
-                data-testid="export-csv-budget"
-                onClick={() => void handleExport('csv-budget')}
-              >
-                <Icon name="file-down" />
-                {exporting === 'csv-budget' ? 'Mengunduh...' : 'CSV Budget'}
-              </button>
-            </div>
-          </div>
-        </article>
-
-        <article className="card pad stack" data-testid="import-card">
-          <div className="sec-head" style={{ marginBottom: 0 }}>
-            <h2>Impor cadangan ke ruang baru kosong</h2>
-            <span className={emptyStatus?.empty ? 'badge ok' : 'badge'}>
-              {emptyStatus === null ? 'Memeriksa...' : emptyStatus.empty ? 'Ruang kosong' : 'Ruang terisi'}
-            </span>
-          </div>
-          <p className="muted" style={{ fontSize: 13 }}>
-            Impor cadangan MVP dilakukan online ke ruang baru yang kosong (tidak menimpa ruang berisi data) dan
-            bersifat utuh atau batal.
-          </p>
-
-          {emptyStatus && !emptyStatus.empty ? (
-            <div className="banner info" data-testid="import-not-empty-notice">
+      {section === 'zona' ? (
+        <form className="col" onSubmit={(event) => void handleHouseholdSave(event)}>
+          {!isOwner ? (
+            <div className="ban n" role="status">
               <Icon name="info" />
-              <div style={{ fontSize: 13 }}>
-                <b>Ruang ini sudah berisi {emptyStatus.rowCount} catatan.</b>
-                <span className="muted" style={{ display: 'block' }}>
-                  Untuk memulihkan cadangan JSON, buat ruang kosong baru setelah menghapus ruang ini atau dari akun
-                  baru di Onboarding.
-                </span>
+              <div className="grow">
+                Hanya pembuat ruang yang dapat mengubah nama dan zona waktu ruang keluarga.
               </div>
             </div>
           ) : null}
-
-          <div>
+          {householdError ? (
+            <div className="ban r" role="alert">
+              <Icon name="alert-circle" />
+              <div className="grow">{householdError}</div>
+            </div>
+          ) : null}
+          <div className="f">
+            <label className="fl" htmlFor="set-household-name">
+              Nama ruang keluarga
+            </label>
             <input
-              ref={importFileInputRef}
-              type="file"
-              accept=".json,application/json"
-              aria-label="Pilih file cadangan JSON"
-              data-testid="import-file-input"
-              onChange={(event) => void handleImportFileSelected(event)}
-              disabled={!isOnline || importBusy !== null}
-              style={{ display: 'none' }}
+              id="set-household-name"
+              className="in"
+              value={householdName}
+              onChange={(event) => setHouseholdName(event.target.value)}
+              maxLength={80}
+              disabled={!isOwner}
             />
-            <button
-              type="button"
-              className="btn"
-              disabled={!isOnline || importBusy !== null}
-              data-testid="import-choose-file"
-              onClick={() => importFileInputRef.current?.click()}
+          </div>
+          <div className="f">
+            <label className="fl" htmlFor="set-household-tz">
+              Zona waktu
+            </label>
+            <select
+              id="set-household-tz"
+              className="in"
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+              disabled={!isOwner}
             >
-              <Icon name="upload" />
-              {importBusy === 'preview' ? 'Memvalidasi...' : 'Pilih file cadangan JSON'}
+              {timezoneOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="f">
+            <span className="fl">Mata uang</span>
+            <div className="in dis" aria-disabled="true">
+              <span className="grow">Rupiah (IDR)</span>
+              <Icon name="lock" size="s" />
+            </div>
+          </div>
+          <p className="note">
+            <Icon name="info" size="s" />
+            <span>Periode bulanan mengikuti bulan kalender di zona waktu ini.</span>
+          </p>
+          {isOwner ? (
+            <button type="submit" className="btn" disabled={householdSaving} data-testid="save-household">
+              <Icon name="check" />
+              {householdSaving ? 'Menyimpan...' : 'Simpan'}
             </button>
+          ) : null}
+        </form>
+      ) : null}
+
+      {section === 'preferensi' ? (
+        <div className="col">
+          <div className="f">
+            <span className="fl">Tema</span>
+            <div className="seg2" role="group" aria-label="Tema">
+              {(
+                [
+                  ['light', 'Terang'],
+                  ['dark', 'Gelap'],
+                  ['system', 'Sistem'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={themePreference === value}
+                  data-set-theme={value}
+                  data-testid={`theme-option-${value}`}
+                  onClick={() => setThemePreference(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {importSuccess ? (
-            <div className="banner ok" data-testid="import-success-banner">
-              <Icon name="circle-check" />
-              <div>{importSuccess}</div>
+          <div className="f">
+            <span className="fl">Bahasa</span>
+            <div className="in dis" aria-disabled="true">
+              <Icon name="globe" size="s" />
+              <span className="grow">Bahasa Indonesia</span>
+              <Icon name="lock" size="s" />
             </div>
-          ) : null}
+          </div>
 
-          {importError ? (
-            <div className="banner danger" role="alert" data-testid="import-error-banner">
-              <Icon name="ban" />
-              <div>
-                <b>Impor dibatalkan seluruhnya</b>
-                <p className="muted" style={{ fontSize: 13 }}>
-                  {importError}
-                </p>
+          <form className="card" onSubmit={(event) => void handleProfileSave(event)}>
+            <h2>Profil pribadi</h2>
+            {profileError ? (
+              <div className="ban r" role="alert">
+                <Icon name="alert-circle" />
+                <div className="grow">{profileError}</div>
+              </div>
+            ) : null}
+            <div className="f">
+              <label className="fl" htmlFor="set-profile-name">
+                Nama tampilan
+              </label>
+              <input
+                id="set-profile-name"
+                className="in"
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                maxLength={80}
+              />
+            </div>
+            <button type="submit" className="btn sec2" disabled={profileSaving} data-testid="save-profile">
+              <Icon name="check" />
+              {profileSaving ? 'Menyimpan...' : 'Simpan nama'}
+            </button>
+          </form>
+        </div>
+      ) : null}
+
+      {section === 'ekspor' ? (
+        <ExportPanel
+          isOnline={isOnline}
+          exporting={exporting}
+          exportError={exportError}
+          onExport={handleExport}
+        />
+      ) : null}
+
+      {section === 'impor' ? (
+        <ImportPanel
+          isOnline={isOnline}
+          emptyStatus={emptyStatus}
+          importPreview={importPreview}
+          memberMapping={memberMapping}
+          currentUserId={me.user.id}
+          importBusy={importBusy}
+          importError={importError}
+          importSuccess={importSuccess}
+          onFileSelected={handleImportFileSelected}
+          onChangeMapping={(sourceId, targetUserId) =>
+            setMemberMapping((current) => ({ ...current, [sourceId]: targetUserId }))
+          }
+          onCancelPreview={() => setImportPreview(null)}
+          onCommit={handleCommitImport}
+        />
+      ) : null}
+
+      {section === 'peta' ? <SpreadsheetMapPanel /> : null}
+      {section === 'sinkron' ? <SyncPanel timezone={formatZone} /> : null}
+      {section === 'riwayat' ? <AuditTrailPanel /> : null}
+
+      {section === 'privasi' ? (
+        <div className="col">
+          <div className="card">
+            <h2>Siapa yang melihat data</h2>
+            <ul className="bul">
+              <li>
+                <Icon name="check" size="s" />
+                <span>Semua data ruang keluarga terlihat oleh kedua anggota.</span>
+              </li>
+              <li>
+                <Icon name="check" size="s" />
+                <span>Tidak ada tautan publik ke ringkasan keuangan.</span>
+              </li>
+              <li>
+                <Icon name="check" size="s" />
+                <span>Login Google hanya untuk identitas dasar; AzBudget tidak membaca Drive atau Sheets.</span>
+              </li>
+            </ul>
+          </div>
+          <div className="card">
+            <h2>Di perangkat dan file</h2>
+            <ul className="bul">
+              <li>
+                <Icon name="check" size="s" />
+                <span>Data lokal dihapus setelah kamu keluar.</span>
+              </li>
+              <li>
+                <Icon name="check" size="s" />
+                <span>File ekspor berisi informasi keuangan keluarga. Simpan di tempat aman.</span>
+              </li>
+            </ul>
+          </div>
+          <div className="card">
+            <h2>Cadangan &amp; penghapusan</h2>
+            <p className="sm muted">
+              Cadangan JSON berversi, ekspor CSV, serta hapus ruang tersedia di Pengaturan.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <Link className="btn sec2 sm3" to="/pengaturan" search={{ section: 'ekspor' }}>
+                Ekspor &amp; cadangan
+              </Link>
+              {isOwner ? (
+                <Link className="btn danger2 sm3" to="/pengaturan" search={{ section: 'hapus-ruang' }}>
+                  Hapus ruang
+                </Link>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {section === 'sesi' ? (
+        <div className="col">
+          <div className="card flush">
+            <div className="row">
+              <span className="tile g">
+                <Icon name="smartphone" />
+              </span>
+              <div className="grow">
+                <div className="rt">Perangkat ini</div>
+                <div className="rs">Perangkat yang sedang dipakai · {userEmail}</div>
+              </div>
+              <div className="rr">
+                <span className="bdg g">Aktif</span>
               </div>
             </div>
-          ) : null}
-
-          {importPreview ? (
-            <div
-              className="card stack"
-              style={{ padding: 14, background: 'var(--card-2)' }}
-              data-testid="import-preview-card"
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <b>Validasi lulus · Siap diterapkan</b>
-                <span className="badge ok">v{importPreview.schemaVersion} schema</span>
-              </div>
-              <small className="mono">
-                {importPreview.counts.accounts} rekening · {importPreview.counts.budgetPeriods} periode ·{' '}
-                {importPreview.counts.budgetItems} pos · {importPreview.counts.financialEvents} transaksi ·{' '}
-                {importPreview.counts.goals} tujuan · {importPreview.counts.assets} aset ·{' '}
-                {importPreview.counts.liabilities} kewajiban
-              </small>
-              <div className="stack-sm">
-                <small className="muted">
-                  Petakan ulang identitas anggota (impor tidak otomatis mengundang akun dari file):
-                </small>
-                {importPreview.sourceMembers.map((source) => (
-                  <div className="field" key={source.id}>
-                    <label htmlFor={`remap-${source.id}`}>Anggota file &quot;{source.name}&quot;</label>
-                    <select
-                      id={`remap-${source.id}`}
-                      className="input"
-                      value={memberMapping[source.id] ?? me.user.id}
-                      data-testid={`import-remap-${source.id}`}
-                      onChange={(event) =>
-                        setMemberMapping((current) => ({ ...current, [source.id]: event.target.value }))
-                      }
-                    >
-                      {importPreview.targetMembers.map((target) => (
-                        <option key={target.userId} value={target.userId}>
-                          {target.name} ({target.email})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={importBusy !== null}
-                  onClick={() => setImportPreview(null)}
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={importBusy !== null}
-                  data-testid="import-commit-button"
-                  onClick={() => void handleCommitImport()}
-                >
-                  <Icon name="check" />
-                  {importBusy === 'commit' ? 'Menerapkan...' : 'Terapkan impor utuh'}
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </article>
-      </section>
-
-      <Modal
-        open={logoutPendingOpen}
-        onClose={() => {
-          if (!loggingOut) setLogoutPendingOpen(false)
-        }}
-        title={`Ada ${outbox.length + conflicts.length} perubahan lokal belum tersinkron`}
-        actions={
+          </div>
+          <p className="note">
+            <Icon name="info" size="s" />
+            <span>Perangkat yang offline baru keluar saat tersambung kembali.</span>
+          </p>
           <button
             type="button"
-            className="btn ghost"
-            onClick={() => setLogoutPendingOpen(false)}
-            disabled={loggingOut}
+            className="btn danger2"
+            onClick={() => {
+              setLogoutError(null)
+              setLogoutSheetOpen(true)
+            }}
           >
-            Batal
+            <Icon name="log-out" />
+            Keluar dari perangkat ini
           </button>
-        }
-      >
-        <div className="stack" data-testid="logout-pending-modal">
-          <small className="muted">Akun: {me.user.email}</small>
-          <p className="muted" style={{ fontSize: 14 }}>
-            Keluar akan menghapus cache lokal agar akun berikutnya tidak melihat draf Anda. Pilih langkah untuk
-            perubahan tertunda sebelum keluar:
-          </p>
-          {logoutPendingError ? (
-            <div className="banner danger" role="alert">
-              <Icon name="alert-circle" />
-              <div>{logoutPendingError}</div>
-            </div>
-          ) : null}
-          <div className="stack-sm">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={loggingOut}
-              data-testid="logout-sync-and-out"
-              onClick={() => void handleSyncAndLogout()}
-            >
-              <Icon name="refresh-cw" />
-              {loggingOut ? 'Menyinkronkan...' : 'Sinkronkan saat online lalu keluar'}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={loggingOut}
-              data-testid="logout-export-pending"
-              onClick={handleExportPending}
-            >
-              <Icon name="download" />
-              Ekspor perubahan tertunda (JSON)
-            </button>
-            <button
-              type="button"
-              className="btn danger"
-              disabled={loggingOut}
-              data-testid="logout-discard-and-out"
-              onClick={() => void handleDiscardAndLogout()}
-            >
-              <Icon name="trash-2" />
-              Hapus perubahan lokal &amp; keluar
-            </button>
-          </div>
         </div>
-      </Modal>
+      ) : null}
 
-      <Modal
-        open={deleteModalOpen}
-        onClose={() => {
-          if (!deletingSpace) setDeleteModalOpen(false)
-        }}
-        title={`Hapus ruang "${householdNameValue}"?`}
-      >
-        <form className="stack" onSubmit={(event) => void handleDeleteSpace(event)} data-testid="delete-space-modal">
-          <p className="muted" style={{ fontSize: 14 }}>
-            Menghapus ruang akan menonaktifkan ruang keluarga serta seluruh budget, transaksi, tujuan, dan aset
-            di dalamnya untuk kedua anggota. Unduh cadangan JSON terlebih dahulu jika masih diperlukan.
-          </p>
+      {section === 'hapus-ruang' ? (
+        <form className="col" onSubmit={(event) => void handleDeleteSpace(event)} data-testid="delete-space-modal">
+          <div className="ban r" role="alert">
+            <Icon name="alert-circle" />
+            <div className="grow">
+              <b>Tindakan ini menghapus ruang untuk kedua anggota</b>
+            </div>
+          </div>
+          <div className="card">
+            <h2>Yang dihapus</h2>
+            <ul className="bul">
+              <li className="bad">
+                <Icon name="alert-circle" size="s" />
+                <span>Budget dan semua periode</span>
+              </li>
+              <li className="bad">
+                <Icon name="alert-circle" size="s" />
+                <span>Transaksi dan laporan ringkas</span>
+              </li>
+              <li className="bad">
+                <Icon name="alert-circle" size="s" />
+                <span>Rekening, tujuan, aset, dan kewajiban</span>
+              </li>
+              <li className="bad">
+                <Icon name="alert-circle" size="s" />
+                <span>Riwayat perubahan dan akses anggota</span>
+              </li>
+            </ul>
+          </div>
+          <button
+            type="button"
+            className="btn sec2"
+            disabled={!isOnline || deletingSpace || exporting !== null}
+            data-testid="delete-space-export-first"
+            onClick={() => void handleExport('json')}
+          >
+            <Icon name="download" />
+            Ekspor cadangan dulu
+          </button>
           {deleteError ? (
-            <div className="banner danger" role="alert">
+            <div className="ban r" role="alert">
               <Icon name="alert-circle" />
-              <div>{deleteError}</div>
+              <div className="grow">{deleteError}</div>
             </div>
           ) : null}
-          <div className="field">
-            <label htmlFor="delete-space-confirm">Ketik HAPUS RUANG untuk konfirmasi</label>
+          <div className="f">
+            <label className="fl" htmlFor="delete-space-confirm">
+              Ketik HAPUS RUANG untuk konfirmasi
+            </label>
             <input
               id="delete-space-confirm"
-              className="input mono"
+              className="in num"
               placeholder="HAPUS RUANG"
               value={deleteConfirmText}
               data-testid="delete-space-confirm-input"
               onChange={(event) => setDeleteConfirmText(event.target.value)}
             />
           </div>
-          <div className="acts" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn"
-              disabled={deletingSpace || exporting !== null}
-              data-testid="delete-space-export-first"
-              onClick={() => void handleExport('json')}
-            >
-              <Icon name="download" />
-              Ekspor JSON dulu
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={deletingSpace}
-              onClick={() => setDeleteModalOpen(false)}
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="btn danger"
-              disabled={deletingSpace || deleteConfirmText.trim().length === 0}
-              data-testid="delete-space-submit"
-            >
-              <Icon name="trash-2" />
-              {deletingSpace ? 'Menghapus...' : 'Hapus ruang permanen'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="btn danger"
+            disabled={!isOnline || deletingSpace || deleteConfirmText.trim().length === 0}
+            data-testid="delete-space-submit"
+          >
+            <Icon name="trash-2" />
+            {deletingSpace ? 'Menghapus...' : 'Hapus ruang permanen'}
+          </button>
         </form>
-      </Modal>
+      ) : null}
 
-      <Modal
-        open={memberToRemove !== null}
+      {section === 'hapus-akun' ? (
+        <div className="col">
+          {isOwner ? (
+            <div className="ban w" role="status">
+              <Icon name="triangle-alert" />
+              <div className="grow">
+                <b>Selesaikan kepemilikan ruang dulu</b>
+                <p>
+                  Kamu pembuat {householdNameValue}. Menghapus akun pribadi tidak otomatis menghapus data bersama.
+                </p>
+              </div>
+            </div>
+          ) : null}
+          <div className="card flush">
+            <Link className="row" to="/pengaturan" search={{ section: 'anggota' }}>
+              <span className="tile">
+                <Icon name="users" />
+              </span>
+              <div className="grow">
+                <div className="rt">Kelola anggota ruang</div>
+              </div>
+              <Icon name="chevron-right" size="s" className="chev" />
+            </Link>
+            {isOwner ? (
+              <Link className="row" to="/pengaturan" search={{ section: 'hapus-ruang' }}>
+                <span className="tile r">
+                  <Icon name="trash-2" />
+                </span>
+                <div className="grow">
+                  <div className="rt">Hapus ruang keluarga</div>
+                  <div className="rs">Tindakan terpisah</div>
+                </div>
+                <Icon name="chevron-right" size="s" className="chev" />
+              </Link>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="btn danger2"
+            onClick={() => {
+              setLogoutError(null)
+              setLogoutSheetOpen(true)
+            }}
+          >
+            <Icon name="log-out" />
+            Keluar dari akun ini
+          </button>
+        </div>
+      ) : null}
+
+      <LogoutConfirmSheet
+        open={logoutSheetOpen}
+        onClose={() => setLogoutSheetOpen(false)}
+        userEmail={userEmail}
+        pendingCount={pendingCount}
+        loggingOut={loggingOut}
+        error={logoutError}
+        onSimpleSignOut={performSignOut}
+        onSyncAndOut={handleSyncAndLogout}
+        onExportPending={handleExportPending}
+        onDiscardAndOut={performSignOut}
+      />
+
+      <InstallAppSheet
+        open={installSheetOpen}
         onClose={() => {
-          if (!removing) setMemberToRemove(null)
+          setInstallSheetOpen(false)
+          setInstalledApp(false)
         }}
-        title={`Cabut akses ${memberToRemove?.name ?? 'anggota'}?`}
-        actions={
-          <>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => setMemberToRemove(null)}
-              disabled={removing}
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              className="btn danger"
-              onClick={() => void handleConfirmRemove()}
-              disabled={removing}
-              data-testid="confirm-remove-member"
-            >
-              <Icon name="user" />
-              {removing ? 'Mencabut...' : 'Cabut akses'}
-            </button>
-          </>
-        }
-      >
-        <p className="muted" style={{ fontSize: 14 }}>
-          {memberToRemove
-            ? `${memberToRemove.name} (${memberToRemove.email}) tidak akan bisa mengakses ruang keluarga ini pada permintaan berikutnya. Riwayat keluarga tetap utuh. Undangan baru bisa dibuat setelah ada slot tersedia.`
-            : ''}
-        </p>
-      </Modal>
+        canPromptInstall={deferredInstallPrompt !== null}
+        installed={installedApp}
+        onInstall={handleInstallApp}
+      />
+
+      <RevokeMemberSheet
+        member={memberToRemove}
+        removing={removing}
+        onClose={() => setMemberToRemove(null)}
+        onConfirm={handleConfirmRemove}
+      />
     </div>
   )
 }

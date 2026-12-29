@@ -22,6 +22,7 @@ export interface NavItem {
   to: NavPath
   icon: string
   label: string
+  search?: Record<string, string>
 }
 
 /** 4 main tabs matching `azbudget-design` (`TABS`). */
@@ -35,9 +36,9 @@ export const MAIN_TABS: readonly NavItem[] = [
 /** Secondary links in desktop sidebar (`EXTRA`). */
 export const SIDEBAR_EXTRA: readonly NavItem[] = [
   { key: 'transaksi', to: '/riwayat', icon: 'receipt', label: 'Riwayat transaksi' },
-  { key: 'review', to: '/budget', icon: 'clipboard-check', label: 'Review bulan' },
-  { key: 'sinkron', to: '/pengaturan', icon: 'refresh-cw', label: 'Sinkronisasi' },
-  { key: 'riwayat', to: '/pengaturan', icon: 'history', label: 'Riwayat perubahan' },
+  { key: 'review', to: '/budget', icon: 'clipboard-check', label: 'Review bulan', search: { tab: 'review' } },
+  { key: 'sinkron', to: '/pengaturan', icon: 'refresh-cw', label: 'Sinkronisasi', search: { section: 'sinkron' } },
+  { key: 'riwayat', to: '/pengaturan', icon: 'history', label: 'Riwayat perubahan', search: { section: 'riwayat' } },
 ]
 
 export function activeNavKey(pathname: string): NavKey | null {

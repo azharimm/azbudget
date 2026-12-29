@@ -16,17 +16,22 @@ export function SyncStatusChip({
 
   if (syncStatus === 'conflict') {
     return (
-      <span className="sync-chip warn" data-testid={testId}>
-        <Icon name="git-compare" />
+      <Link
+        className="bdg w"
+        to="/pengaturan"
+        search={{ section: 'sinkron' }}
+        data-testid={testId}
+      >
+        <Icon name="git-compare" size="xs" />
         Perlu ditinjau · {conflicts.length} konflik
-      </span>
+      </Link>
     )
   }
 
   if (syncStatus === 'syncing') {
     return (
-      <span className="sync-chip info" data-testid={testId}>
-        <Icon name="refresh-cw" />
+      <span className="bdg i" data-testid={testId}>
+        <Icon name="refresh-cw" size="xs" />
         Menyinkronkan...
       </span>
     )
@@ -34,12 +39,17 @@ export function SyncStatusChip({
 
   if (!isOnline || syncStatus === 'offline') {
     return (
-      <span className="sync-chip warn" data-testid={testId}>
-        <Icon name="wifi-off" />
+      <Link
+        className="bdg w"
+        to="/pengaturan"
+        search={{ section: 'sinkron' }}
+        data-testid={testId}
+      >
+        <Icon name="wifi-off" size="xs" />
         {outbox.length > 0
-          ? `Offline · ${outbox.length} menunggu sinkron`
+          ? `Offline · ${outbox.length} menunggu`
           : 'Offline · Cache lokal'}
-      </span>
+      </Link>
     )
   }
 
@@ -47,12 +57,12 @@ export function SyncStatusChip({
     return (
       <button
         type="button"
-        className="sync-chip danger"
+        className="bdg r"
         data-testid={testId}
         onClick={() => void syncNow()}
-        style={{ cursor: 'pointer' }}
+        style={{ cursor: 'pointer', border: 0 }}
       >
-        <Icon name="cloud-off" />
+        <Icon name="cloud-off" size="xs" />
         Sinkron gagal · Draf aman
       </button>
     )
@@ -62,20 +72,20 @@ export function SyncStatusChip({
     return (
       <button
         type="button"
-        className="sync-chip warn"
+        className="bdg w"
         data-testid={testId}
         onClick={() => void syncNow()}
-        style={{ cursor: 'pointer' }}
+        style={{ cursor: 'pointer', border: 0 }}
       >
-        <Icon name="clock" />
-        Menunggu sinkronisasi ({outbox.length})
+        <Icon name="clock" size="xs" />
+        Menunggu sinkron ({outbox.length})
       </button>
     )
   }
 
   return (
-    <span className="sync-chip ok" data-testid={testId}>
-      <Icon name="cloud" />
+    <span className="bdg g" data-testid={testId}>
+      <Icon name="cloud" size="xs" />
       {syncTimeText ? `Tersinkron · ${syncTimeText}` : 'Tersinkron'}
     </span>
   )
@@ -96,51 +106,51 @@ export function SyncStatusBanners({
   return (
     <>
       {!isOnline ? (
-        <div className="banner warn" data-testid="offline-banner">
+        <div className="ban n" role="status" data-testid="offline-banner">
           <Icon name="wifi-off" />
-          <div>
+          <div className="grow">
             <b>
               Mode offline — menampilkan data lokal
               {lastSyncedAt ? ` (sinkron terakhir ${formatDateTime(lastSyncedAt, timezone)})` : ''}
             </b>
-            <p className="muted" style={{ fontSize: 13 }}>
+            <p>
               {outbox.length > 0
-                ? `${outbox.length} mutasi tersimpan di perangkat ("Menunggu sinkronisasi"). Saldo sementara memuat draf lokal; perubahan dari pasangan mungkin belum masuk. Pencabutan akses dari perangkat lain baru diketahui saat tersambung kembali.`
-                : 'Anda dapat membaca data tersimpan serta mencatat transaksi detail baru atau laporan ringkas baru. Perubahan pasangan mungkin belum masuk sampai perangkat tersambung kembali.'}
+                ? `${outbox.length} perubahan menunggu koneksi di perangkat. Saldo sementara memuat draf lokal.`
+                : 'Anda dapat membaca data tersimpan serta mencatat transaksi detail atau laporan ringkas.'}
               {provisionalCount > 0 && outbox.length === 0 ? ` (${provisionalCount} draf sementara)` : ''}
             </p>
+            {showQueueLink && outbox.length > 0 ? (
+              <div style={{ marginTop: 8 }}>
+                <Link className="btn sec2 sm3" to="/pengaturan" search={{ section: 'sinkron' }}>
+                  Lihat antrean ({outbox.length})
+                </Link>
+              </div>
+            ) : null}
           </div>
-          {showQueueLink && outbox.length > 0 ? (
-            <div className="acts">
-              <Link className="btn" to="/catat">
-                Lihat antrean ({outbox.length})
-              </Link>
-            </div>
-          ) : null}
         </div>
       ) : null}
 
       {isOnline && (syncStatus === 'error' || failedItems.length > 0 || lastError) ? (
-        <div className="banner danger" role="alert" data-testid="sync-error-banner">
+        <div className="ban r" role="alert" data-testid="sync-error-banner">
           <Icon name="cloud-off" />
-          <div>
-            <b>Sinkronisasi gagal — input Anda tetap aman di perangkat</b>
-            <p className="muted" style={{ fontSize: 13 }}>
+          <div className="grow">
+            <b>Sinkronisasi gagal — draf tetap aman di perangkat</b>
+            <p>
               {failedItems[0]?.lastErrorMessage ??
                 lastError ??
-                'Koneksi ke server gagal saat mengirim antrean. Coba ulang memakai ID operasi yang sama sehingga tidak menggandakan catatan.'}
+                'Koneksi ke server gagal saat mengirim antrean. Coba ulang dengan aman tanpa menggandakan catatan.'}
             </p>
-          </div>
-          <div className="acts">
-            <button
-              type="button"
-              className="btn primary"
-              data-testid="sync-retry-button"
-              onClick={() => void syncNow()}
-            >
-              <Icon name="refresh-cw" />
-              Coba ulang aman
-            </button>
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn sm3"
+                data-testid="sync-retry-button"
+                onClick={() => void syncNow()}
+              >
+                <Icon name="refresh-cw" size="s" />
+                Coba ulang aman
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

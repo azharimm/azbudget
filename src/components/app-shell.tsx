@@ -51,6 +51,7 @@ export function AppSidebar({ onOpenCatat }: { onOpenCatat: () => void }) {
           key={item.key}
           className="nv"
           to={item.to}
+          search={item.search}
           aria-current={activeKey === item.key ? 'page' : undefined}
         >
           <Icon name={item.icon} />

@@ -24,7 +24,7 @@ export function ConflictListPanel({
   if (visible.length === 0) return null
 
   return (
-    <div className="stack" data-testid="conflict-list">
+    <div className="col" data-testid="conflict-list">
       {visible.map((conflict) => (
         <ConflictCard
           key={conflict.operationId}
@@ -58,6 +58,7 @@ function ConflictCard({
   const { show } = useToast()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectedChoice, setSelectedChoice] = useState<'server' | 'mine'>('server')
   const [customValue, setCustomValue] = useState(String(conflict.mineDisplay.amount))
 
   const serverAmount =
@@ -104,79 +105,97 @@ function ConflictCard({
   }
 
   return (
-    <div
-      className="card pad stack"
-      data-testid={`conflict-card-${conflict.operationId}`}
-      style={{ borderColor: 'color-mix(in srgb, var(--warn) 50%, var(--line))' }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="badge warn">
-            <Icon name="git-compare" size="sm" />
-            Konflik dua perangkat
-          </span>
-          <b>
-            {conflict.itemName} — Pembaruan ringkas dari revisi dasar v{conflict.baseRevision}
-          </b>
+    <div className="col" data-testid={`conflict-card-${conflict.operationId}`}>
+      <div className="ban w" role="status">
+        <Icon name="git-compare" />
+        <div className="grow">
+          <b>Perlu ditinjau</b>
+          <p>
+            {conflict.itemName} diperbarui di dua perangkat dari revisi dasar v{conflict.baseRevision}.
+          </p>
         </div>
-        <small className="muted">Tidak ada penimpaan diam-diam.</small>
       </div>
 
-      <div className="compare">
-        <div className="compare-box mine">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <b>Perangkat Anda (Menunggu)</b>
-            <span className="badge accent">Menunggu</span>
+      <div
+        className={selectedChoice === 'mine' ? 'choice sel' : 'choice'}
+        role="radio"
+        aria-checked={selectedChoice === 'mine'}
+        tabIndex={0}
+        onClick={() => setSelectedChoice('mine')}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            setSelectedChoice('mine')
+          }
+        }}
+      >
+        <span className="rad" />
+        <div className="grow col" style={{ gap: 8 }}>
+          <div className="hrow">
+            <b>Perangkatmu</b>
+            <span className="bdg">Di perangkatmu</span>
           </div>
-          <div className="num" style={{ fontSize: 22, fontWeight: 800 }}>
-            {formatRupiah(conflict.mineDisplay.amount)}
-          </div>
-          <small className="muted">
-            {conflict.method === 'total' ? 'Total pemakaian kumulatif' : 'Sisa dana kantong'} · Kondisi{' '}
-            {formatDateShort(conflict.minePayload.conditionDate)} · Antre{' '}
-            {formatDateTime(conflict.detectedAt, timezone)}
-          </small>
+          <div className="mid num">{formatRupiah(conflict.mineDisplay.amount)}</div>
+          <p className="sm muted">
+            {conflict.method === 'total' ? 'Total pemakaian' : 'Sisa dana kantong'} · kondisi{' '}
+            {formatDateShort(conflict.minePayload.conditionDate)}
+            <br />
+            Diinput {formatDateTime(conflict.detectedAt, timezone)}
+          </p>
           <button
             type="button"
-            className="btn"
+            className="btn sec2 sm3"
             disabled={busy}
             data-testid="conflict-apply-mine"
-            onClick={() => void handleApplyMine()}
+            onClick={(event) => {
+              event.stopPropagation()
+              void handleApplyMine()
+            }}
           >
             Pakai {formatRupiah(conflict.mineDisplay.amount)} sebagai v{conflict.serverRevision + 1}
           </button>
         </div>
+      </div>
 
-        <div className="compare-box theirs">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <b>Server (Tersimpan v{conflict.serverRevision})</b>
-            <span className="badge ok">Di server v{conflict.serverRevision}</span>
+      <div
+        className={selectedChoice === 'server' ? 'choice sel' : 'choice'}
+        role="radio"
+        aria-checked={selectedChoice === 'server'}
+        tabIndex={0}
+        onClick={() => setSelectedChoice('server')}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            setSelectedChoice('server')
+          }
+        }}
+      >
+        <span className="rad" />
+        <div className="grow col" style={{ gap: 8 }}>
+          <div className="hrow">
+            <b>Server (v{conflict.serverRevision})</b>
+            <span className="bdg i">Di server</span>
           </div>
-          <div className="num" style={{ fontSize: 22, fontWeight: 800 }}>
+          <div className="mid num">
             {serverAmount === null ? 'Belum ada laporan' : formatRupiah(serverAmount)}
           </div>
-          <small className="muted">
+          <p className="sm muted">
             {conflict.serverReport?.conditionDate
               ? `Kondisi ${formatDateShort(conflict.serverReport.conditionDate)}`
               : 'Belum ada laporan aktif'}
             {conflict.serverReport?.computedRealization !== undefined
               ? ` · Realisasi ${formatRupiah(conflict.serverReport.computedRealization)}`
               : ''}
-          </small>
+          </p>
           <button
             type="button"
-            className="btn primary"
+            className="btn sm3"
             disabled={busy}
             data-testid="conflict-use-server"
-            onClick={() => void handleKeepServer()}
+            onClick={(event) => {
+              event.stopPropagation()
+              void handleKeepServer()
+            }}
           >
             Pertahankan angka server
           </button>
@@ -184,54 +203,53 @@ function ConflictCard({
       </div>
 
       {allowCustomEdit ? (
-        <div className="field">
-          <label htmlFor={`cf-custom-${conflict.operationId}`}>
-            Atau masukkan angka koreksi gabungan baru (Rp)
-          </label>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input
-              id={`cf-custom-${conflict.operationId}`}
-              className="input mono"
-              style={{ flex: 1, minWidth: 180 }}
-              inputMode="numeric"
-              value={customValue}
-              data-testid="conflict-custom-input"
-              onChange={(event) => setCustomValue(event.target.value)}
-            />
-            <button
-              type="button"
-              className="btn"
-              disabled={busy}
-              data-testid="conflict-save-custom"
-              onClick={handleApplyCustom}
-            >
-              Simpan koreksi v{conflict.serverRevision + 1}
-            </button>
+        <div className="card">
+          <div className="f">
+            <label className="fl" htmlFor={`cf-custom-${conflict.operationId}`}>
+              Isi angka perbaikan gabungan baru (Rp)
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                id={`cf-custom-${conflict.operationId}`}
+                className="in num"
+                style={{ flex: 1, minWidth: 160 }}
+                inputMode="numeric"
+                value={customValue}
+                data-testid="conflict-custom-input"
+                onChange={(event) => setCustomValue(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn sec2"
+                disabled={busy}
+                data-testid="conflict-save-custom"
+                onClick={handleApplyCustom}
+              >
+                Simpan koreksi v{conflict.serverRevision + 1}
+              </button>
+            </div>
           </div>
         </div>
       ) : (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
-          <small className="muted">Perlu angka gabungan baru? Buka halaman Laporan Ringkas.</small>
-          <Link className="btn" to="/ringkas">
-            Selesaikan di Laporan Ringkas
+        <div className="hrow">
+          <span className="sm muted">Perlu isi angka gabungan baru?</span>
+          <Link className="btn sec2 sm3" to="/budget">
+            Buka Budget
           </Link>
         </div>
       )}
 
       {error ? (
-        <div className="banner danger" role="alert" data-testid="conflict-error">
+        <div className="ban r" role="alert" data-testid="conflict-error">
           <Icon name="alert-circle" />
-          <div>{error}</div>
+          <div className="grow">{error}</div>
         </div>
       ) : null}
+
+      <p className="note">
+        <Icon name="info" size="s" />
+        <span>Pilih salah satu atau isi angka yang benar. Tidak ada yang ditimpa otomatis.</span>
+      </p>
     </div>
   )
 }
