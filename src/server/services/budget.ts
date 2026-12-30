@@ -70,7 +70,6 @@ import {
   getGoal,
   listBudgetItems,
   listBudgetRevisions,
-  listFundingRecords,
   listSummaryReports,
   type AccountRow,
 } from '../db/queries'
@@ -460,30 +459,203 @@ export async function getBudgetWorkspace(
     }
   }
 
-  const itemRows = await listBudgetItems(drizzleDb, params.householdId, periodRow.id)
-  const eventRows = await db
-    .prepare(
-      `SELECT id, kind, status, occurred_on, description, note, budget_item_id, refund_of_event_id,
-              created_by, created_at, updated_at, revision
-       FROM financial_events
-       WHERE household_id = ? AND period_id = ?
-       ORDER BY occurred_on, created_at, id`,
-    )
-    .bind(params.householdId, periodRow.id)
-    .all<EventRaw>()
+  const [
+    itemRows,
+    eventRows,
+    entryResult,
+    revisionResult,
+    fundingResult,
+    reportResult,
+    goalDepositResult,
+  ] = await Promise.all([
+    listBudgetItems(drizzleDb, params.householdId, periodRow.id),
+    db
+      .prepare(
+        `SELECT id, kind, status, occurred_on, description, note, budget_item_id, refund_of_event_id,
+                created_by, created_at, updated_at, revision
+         FROM financial_events
+         WHERE household_id = ? AND period_id = ?
+         ORDER BY occurred_on, created_at, id`,
+      )
+      .bind(params.householdId, periodRow.id)
+      .all<EventRaw>(),
+    db
+      .prepare(
+        `SELECT ee.event_id, ee.account_id, ee.delta_amount, a.name AS account_name
+         FROM event_entries ee
+         JOIN financial_events fe ON fe.id = ee.event_id AND fe.household_id = ee.household_id
+         LEFT JOIN accounts a ON a.id = ee.account_id AND a.household_id = ee.household_id
+         WHERE ee.household_id = ? AND fe.period_id = ?
+         ORDER BY ee.event_id, ee.rowid`,
+      )
+      .bind(params.householdId, periodRow.id)
+      .all<EventEntryJoinRow>(),
+    db
+      .prepare(
+        `SELECT br.id, br.item_id, br.before_amount, br.after_amount, br.reason, br.created_by, br.created_at
+         FROM budget_revisions br
+         JOIN budget_items bi ON bi.id = br.item_id AND bi.household_id = br.household_id
+         WHERE br.household_id = ? AND bi.period_id = ?
+         ORDER BY br.created_at, br.id`,
+      )
+      .bind(params.householdId, periodRow.id)
+      .all<{
+        id: string
+        item_id: string
+        before_amount: number
+        after_amount: number
+        reason: string | null
+        created_by: string
+        created_at: string
+      }>(),
+    db
+      .prepare(
+        `SELECT id, item_id, amount, source_type, source_account_id, source_event_id,
+                occurred_on, note, created_by, created_at
+         FROM funding_records
+         WHERE household_id = ? AND period_id = ?
+         ORDER BY occurred_on, created_at, id`,
+      )
+      .bind(params.householdId, periodRow.id)
+      .all<{
+        id: string
+        item_id: string
+        amount: number
+        source_type: string
+        source_account_id: string | null
+        source_event_id: string | null
+        occurred_on: string
+        note: string | null
+        created_by: string
+        created_at: string
+      }>(),
+    db
+      .prepare(
+        `SELECT id, item_id, method, reported_total, reported_remaining, computed_realization,
+                applied_account_delta, condition_date, note, status, revision, created_by, created_at, superseded_at
+         FROM summary_reports
+         WHERE household_id = ? AND period_id = ?
+         ORDER BY revision, id`,
+      )
+      .bind(params.householdId, periodRow.id)
+      .all<{
+        id: string
+        item_id: string
+        method: string
+        reported_total: number | null
+        reported_remaining: number | null
+        computed_realization: number
+        applied_account_delta: number
+        condition_date: string
+        note: string | null
+        status: string
+        revision: number
+        created_by: string
+        created_at: string
+        superseded_at: string | null
+      }>(),
+    db
+      .prepare(
+        `SELECT goal_id, COALESCE(SUM(amount), 0) AS deposited
+         FROM goal_allocations
+         WHERE household_id = ? AND status = 'active' AND substr(created_at, 1, 7) = ?
+         GROUP BY goal_id`,
+      )
+      .bind(params.householdId, periodRow.month)
+      .all<{ goal_id: string; deposited: number }>(),
+  ])
   const events = eventRows.results
+  const revisionsByItem = new Map<
+    string,
+    Array<{
+      id: string
+      beforeAmount: number
+      afterAmount: number
+      reason: string | null
+      createdBy: string
+      createdAt: string
+    }>
+  >()
+  for (const row of revisionResult.results) {
+    const list = revisionsByItem.get(row.item_id) ?? []
+    list.push({
+      id: row.id,
+      beforeAmount: row.before_amount,
+      afterAmount: row.after_amount,
+      reason: row.reason,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    })
+    revisionsByItem.set(row.item_id, list)
+  }
 
-  const entryResult = await db
-    .prepare(
-      `SELECT ee.event_id, ee.account_id, ee.delta_amount, a.name AS account_name
-       FROM event_entries ee
-       JOIN financial_events fe ON fe.id = ee.event_id AND fe.household_id = ee.household_id
-       LEFT JOIN accounts a ON a.id = ee.account_id AND a.household_id = ee.household_id
-       WHERE ee.household_id = ? AND fe.period_id = ?
-       ORDER BY ee.event_id, ee.rowid`,
-    )
-    .bind(params.householdId, periodRow.id)
-    .all<EventEntryJoinRow>()
+  const fundingsByItem = new Map<
+    string,
+    Array<{
+      id: string
+      amount: number
+      sourceType: string
+      sourceAccountId: string | null
+      sourceEventId: string | null
+      occurredOn: string
+      note: string | null
+      createdBy: string
+      createdAt: string
+    }>
+  >()
+  for (const row of fundingResult.results) {
+    const list = fundingsByItem.get(row.item_id) ?? []
+    list.push({
+      id: row.id,
+      amount: row.amount,
+      sourceType: row.source_type,
+      sourceAccountId: row.source_account_id,
+      sourceEventId: row.source_event_id,
+      occurredOn: row.occurred_on,
+      note: row.note,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    })
+    fundingsByItem.set(row.item_id, list)
+  }
+
+  const reportsByItem = new Map<
+    string,
+    Array<{
+      id: string
+      method: string
+      reportedTotal: number | null
+      reportedRemaining: number | null
+      computedRealization: number
+      appliedAccountDelta: number
+      conditionDate: string
+      note: string | null
+      status: string
+      revision: number
+      createdBy: string
+      createdAt: string
+      supersededAt: string | null
+    }>
+  >()
+  for (const row of reportResult.results) {
+    const list = reportsByItem.get(row.item_id) ?? []
+    list.push({
+      id: row.id,
+      method: row.method,
+      reportedTotal: row.reported_total,
+      reportedRemaining: row.reported_remaining,
+      computedRealization: row.computed_realization,
+      appliedAccountDelta: row.applied_account_delta,
+      conditionDate: row.condition_date,
+      note: row.note,
+      status: row.status,
+      revision: row.revision,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+      supersededAt: row.superseded_at,
+    })
+    reportsByItem.set(row.item_id, list)
+  }
   const entriesByEvent = new Map<string, EventEntryJoinRow[]>()
   for (const entry of entryResult.results) {
     const list = entriesByEvent.get(entry.event_id) ?? []
@@ -533,9 +705,9 @@ export async function getBudgetWorkspace(
   for (const item of itemRows) {
     const kind = expectEnum(itemKindGuard, item.kind, 'budget_items.kind')
     const mode = mapItemMode(item.mode)
-    const revisions = await listBudgetRevisions(drizzleDb, params.householdId, item.id)
-    const fundingRows = await listFundingRecords(drizzleDb, params.householdId, item.id)
-    const reportRows = await listSummaryReports(drizzleDb, params.householdId, item.id)
+    const revisions = revisionsByItem.get(item.id) ?? []
+    const fundingRows = fundingsByItem.get(item.id) ?? []
+    const reportRows = reportsByItem.get(item.id) ?? []
     const itemEvents = eventsByItem.get(item.id) ?? []
 
     const revisionViews: BudgetRevisionView[] = revisions.map((revision) => ({
@@ -676,15 +848,6 @@ export async function getBudgetWorkspace(
   let includesReportedUsage = false
   let hasDetailConsumption = false
 
-  const goalDepositResult = await db
-    .prepare(
-      `SELECT goal_id, COALESCE(SUM(amount), 0) AS deposited
-       FROM goal_allocations
-       WHERE household_id = ? AND status = 'active' AND substr(created_at, 1, 7) = ?
-       GROUP BY goal_id`,
-    )
-    .bind(params.householdId, periodRow.month)
-    .all<{ goal_id: string; deposited: number }>()
   const depositedThisMonthByGoal = new Map(
     goalDepositResult.results.map((row) => [row.goal_id, Number(row.deposited)]),
   )
