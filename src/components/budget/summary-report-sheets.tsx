@@ -398,14 +398,14 @@ function SummaryReportForm({
 
       {error ? <p className="err">{error}</p> : null}
 
-      <div className="btns">
-        <button type="submit" className="btn pri" disabled={saving || isClosed}>
+      <div className="sheet-sticky-acts">
+        <button type="submit" className="btn pri blk" disabled={saving || isClosed}>
           {saving ? 'Menyimpan...' : 'Simpan laporan'}
         </button>
         {isPocket && !isClosed ? (
           <button
             type="button"
-            className="btn sec"
+            className="btn sec blk"
             onClick={() => onOpenFunding(item)}
           >
             Tambah dana

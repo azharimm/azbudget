@@ -599,7 +599,15 @@ export function BudgetItemDetailSheet({
                   {item.pocketAccountName ? ` · ${item.pocketAccountName}` : ''}
                 </div>
               </div>
-              {item.overCurrent ? (
+              {item.kind === 'goal_deposit' ? (
+                (item.realization ?? 0) >= item.currentBudget ? (
+                  <span className="bdg g">Tercapai</span>
+                ) : (item.realization ?? 0) > 0 ? (
+                  <span className="bdg w">Sebagian</span>
+                ) : (
+                  <span className="bdg">Belum disetor</span>
+                )
+              ) : item.overCurrent ? (
                 <span className="bdg r">Melebihi budget</span>
               ) : item.overPlan ? (
                 <span className="bdg w">Melebihi awal</span>
@@ -651,6 +659,11 @@ export function BudgetItemDetailSheet({
 
           {!isClosed ? (
             <div className="btns">
+              {item.kind === 'goal_deposit' ? (
+                <Link to="/tujuan" className="btn pri sm3" onClick={onClose}>
+                  Setor di Tujuan
+                </Link>
+              ) : null}
               {item.kind !== 'goal_deposit' && item.mode !== 'detail' ? (
                 <button
                   type="button"

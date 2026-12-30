@@ -676,6 +676,19 @@ export async function getBudgetWorkspace(
   let includesReportedUsage = false
   let hasDetailConsumption = false
 
+  const goalDepositResult = await db
+    .prepare(
+      `SELECT goal_id, COALESCE(SUM(amount), 0) AS deposited
+       FROM goal_allocations
+       WHERE household_id = ? AND status = 'active' AND substr(created_at, 1, 7) = ?
+       GROUP BY goal_id`,
+    )
+    .bind(params.householdId, periodRow.month)
+    .all<{ goal_id: string; deposited: number }>()
+  const depositedThisMonthByGoal = new Map(
+    goalDepositResult.results.map((row) => [row.goal_id, Number(row.deposited)]),
+  )
+
   for (const item of itemRows) {
     const domain = domainInputs.find((candidate) => candidate.id === item.id)!
     const extra = extraByItem.get(item.id)!
@@ -703,7 +716,9 @@ export async function getBudgetWorkspace(
     let needsReview = false
     let unreported = false
 
-    if (!isGoalDeposit) {
+    if (isGoalDeposit) {
+      realization = item.goalId ? (depositedThisMonthByGoal.get(item.goalId) ?? 0) : 0
+    } else {
       if (domain.mode === 'detail') {
         const detail = computeDetailRealization({
           budgetItemId: item.id,

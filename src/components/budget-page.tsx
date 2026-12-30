@@ -555,7 +555,12 @@ export function BudgetPage() {
                         <span className="grow">
                           <span className="rt">{item.name}</span>
                           <span className="rs">
-                            Setoran tujuan · {itemOwnerLabel(item)}
+                            Setoran tujuan · {itemOwnerLabel(item)} ·{' '}
+                            {(item.realization ?? 0) >= item.currentBudget
+                              ? 'Tercapai'
+                              : (item.realization ?? 0) > 0
+                                ? `Tersetor ${formatRupiah(item.realization ?? 0)}`
+                                : 'Belum disetor'}
                           </span>
                         </span>
                         <span className="rr">
