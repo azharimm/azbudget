@@ -453,6 +453,7 @@ export async function saveSummaryReport(
           : null,
         JSON.stringify({
           reportId: newReportId,
+          budgetItemId: itemId,
           revision: newReportRevision,
           method: input.method,
           computedRealization,

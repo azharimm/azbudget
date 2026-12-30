@@ -233,6 +233,7 @@ const IGNORED_DIFF_FIELDS = new Set([
   'revisionId',
   'fundingId',
   'reportId',
+  'budgetItemId',
   'reconciliationId',
   'adjustmentEventId',
   'sourceEventId',
@@ -385,6 +386,8 @@ export async function getAuditTrail(
     liabilityRows,
     eventRows,
     reviewRows,
+    reportRows,
+    fundingRows,
   ] = await Promise.all([
     db
       .prepare(
@@ -440,9 +443,9 @@ export async function getAuditTrail(
       .bind(householdId)
       .all<{ id: string; name: string }>(),
     db
-      .prepare(`SELECT id, kind, description FROM financial_events WHERE household_id = ?`)
+      .prepare(`SELECT id, kind, description, budget_item_id FROM financial_events WHERE household_id = ?`)
       .bind(householdId)
-      .all<{ id: string; kind: string; description: string }>(),
+      .all<{ id: string; kind: string; description: string; budget_item_id: string | null }>(),
     db
       .prepare(
         `SELECT mr.id, bp.month
@@ -452,7 +455,31 @@ export async function getAuditTrail(
       )
       .bind(householdId)
       .all<{ id: string; month: string }>(),
+    db
+      .prepare(
+        `SELECT sr.id, sr.item_id AS budget_item_id, bi.name AS item_name, bp.month
+         FROM summary_reports sr
+         JOIN budget_items bi ON bi.id = sr.item_id AND bi.household_id = sr.household_id
+         JOIN budget_periods bp ON bp.id = bi.period_id AND bp.household_id = bi.household_id
+         WHERE sr.household_id = ?`,
+      )
+      .bind(householdId)
+      .all<{ id: string; budget_item_id: string; item_name: string; month: string }>(),
+    db
+      .prepare(
+        `SELECT fr.id, fr.item_id AS budget_item_id, bi.name AS item_name, bp.month
+         FROM funding_records fr
+         JOIN budget_items bi ON bi.id = fr.item_id AND bi.household_id = fr.household_id
+         JOIN budget_periods bp ON bp.id = bi.period_id AND bp.household_id = bi.household_id
+         WHERE fr.household_id = ?`,
+      )
+      .bind(householdId)
+      .all<{ id: string; budget_item_id: string; item_name: string; month: string }>(),
   ])
+
+  const relatedReportIds = new Set<string>()
+  const relatedFundingIds = new Set<string>()
+  const relatedEventIds = new Set<string>()
 
   const labelMap = new Map<string, string>()
   for (const row of periodRows.results) labelMap.set(`budget_period:${row.id}`, `Periode ${row.month}`)
@@ -466,15 +493,38 @@ export async function getAuditTrail(
       `financial_event:${row.id}`,
       row.description.trim() || VALUE_LABELS[row.kind] || row.kind,
     )
+    if (entityType === 'budget_item' && entityId && row.budget_item_id === entityId) {
+      relatedEventIds.add(row.id)
+    }
   }
   for (const row of reviewRows.results) labelMap.set(`monthly_review:${row.id}`, `Review ${row.month}`)
+  for (const row of reportRows.results) {
+    labelMap.set(`summary_report:${row.id}`, `${row.item_name} (${row.month})`)
+    if (entityType === 'budget_item' && entityId && row.budget_item_id === entityId) {
+      relatedReportIds.add(row.id)
+    }
+  }
+  for (const row of fundingRows.results) {
+    labelMap.set(`funding_record:${row.id}`, `${row.item_name} (${row.month})`)
+    if (entityType === 'budget_item' && entityId && row.budget_item_id === entityId) {
+      relatedFundingIds.add(row.id)
+    }
+  }
 
   const normalizedSearch = search.toLowerCase()
   const matched: AuditEventView[] = []
 
   for (const row of auditRows.results) {
-    if (entityType && row.entity_type !== entityType) continue
-    if (entityId && row.entity_id !== entityId) continue
+    if (entityType === 'budget_item' && entityId) {
+      const isDirectItem = row.entity_type === 'budget_item' && row.entity_id === entityId
+      const isRelatedReport = row.entity_type === 'summary_report' && relatedReportIds.has(row.entity_id)
+      const isRelatedFunding = row.entity_type === 'funding_record' && relatedFundingIds.has(row.entity_id)
+      const isRelatedEvent = row.entity_type === 'financial_event' && relatedEventIds.has(row.entity_id)
+      if (!isDirectItem && !isRelatedReport && !isRelatedFunding && !isRelatedEvent) continue
+    } else {
+      if (entityType && row.entity_type !== entityType) continue
+      if (entityId && row.entity_id !== entityId) continue
+    }
     if (actorUserId && row.actor_user_id !== actorUserId) continue
 
     const beforeObj = parseJsonObject(row.before_json)

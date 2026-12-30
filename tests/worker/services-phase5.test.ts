@@ -525,18 +525,24 @@ describe('Phase 5: per-entity audit trail (who, when, before/after, reason, isol
       entityType: 'budget_item',
       entityId: item.itemId,
     })
-    expect(itemAudit.total).toBe(2)
-    expect(itemAudit.events[0]?.action).toBe('budget_item.revise')
-    expect(itemAudit.events[0]?.actorName).toBe('Pasangan')
-    expect(itemAudit.events[0]?.reason).toBe('Harga kebutuhan pokok naik')
-    expect(itemAudit.events[0]?.changes[0]).toEqual({
+    expect(itemAudit.total).toBe(4)
+    expect(itemAudit.events.map((entry) => entry.action)).toEqual([
+      'financial_event.delete',
+      'expense.create',
+      'budget_item.revise',
+      'budget_item.create',
+    ])
+    const reviseEntry = itemAudit.events.find((entry) => entry.action === 'budget_item.revise')
+    expect(reviseEntry?.actorName).toBe('Pasangan')
+    expect(reviseEntry?.reason).toBe('Harga kebutuhan pokok naik')
+    expect(reviseEntry?.changes[0]).toEqual({
       field: 'currentBudget',
       label: 'Budget berjalan',
       before: 'Rp1.000.000',
       after: 'Rp1.250.000',
     })
-    expect(itemAudit.events[1]?.action).toBe('budget_item.create')
-    expect(itemAudit.events[1]?.actorName).toBe('Azhar')
+    const createEntry = itemAudit.events.find((entry) => entry.action === 'budget_item.create')
+    expect(createEntry?.actorName).toBe('Azhar')
 
     const eventAudit = await getAuditTrail(ctx.db, ctx.householdId, {
       entityType: 'financial_event',

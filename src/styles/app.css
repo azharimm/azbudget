@@ -76,7 +76,7 @@ main{flex:1;width:100%;padding:var(--sp-1) var(--sp-4) var(--sp-8);display:flex;
 .hero .kv.tot{border-color:var(--hero-line)}.hero .kv.tot .k{color:var(--hero-ink)}
 .kv .k.neg,.kv .v.neg{color:var(--bad-ink)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3)}
-.stat{display:flex;flex-direction:column;gap:2px;min-width:0}
+.stat{display:flex;flex-direction:column;justify-content:space-between;gap:2px;min-width:0}
 .stat .k{font-size:var(--fs-xs);color:var(--muted);font-weight:550}
 .stat .v{font-weight:700;font-size:15px}
 
@@ -258,6 +258,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
   .only-d{display:flex;flex-direction:column;gap:20px}.only-m{display:none!important}
   .card{padding:24px}.card.flush{padding:8px 24px}.card.hero{padding:28px}
   .grid2.g4{grid-template-columns:repeat(4,1fr)}
+  .sheet .grid2.g4{grid-template-columns:1fr 1fr}
   .tiles{display:grid;grid-template-columns:1fr 1fr;gap:20px}
   .narrow .top,.narrow main,.narrow .dock{padding-left:max(40px,calc(50% - 320px));padding-right:max(40px,calc(50% - 320px))}
   .narrow main{flex:0}

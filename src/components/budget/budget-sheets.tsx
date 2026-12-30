@@ -635,7 +635,7 @@ export function BudgetItemDetailSheet({
               <i style={{ width: `${pct}%` }} />
             </div>
 
-            <div className="grid2 g4" style={{ marginTop: 12 }}>
+            <div className="grid2" style={{ marginTop: 12 }}>
               <div className="stat">
                 <span className="k">Rencana awal</span>
                 <span className="v">{formatRupiah(item.plannedAmount)}</span>
