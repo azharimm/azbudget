@@ -254,7 +254,7 @@ function CreateAccountForm({
 
       {step === 2 && category !== 'cash' ? (
         <div className="col" style={{ gap: 12 }}>
-          <div className="search">
+          <div className="in">
             <Icon name="search" size="s" />
             <input
               type="search"
@@ -270,14 +270,14 @@ function CreateAccountForm({
               <p className="muted">Tidak ada penyedia yang cocok dengan "{providerSearch}".</p>
               <button
                 type="button"
-                className="btn sec sm"
+                className="btn sec2 sm3"
                 onClick={() => selectProvider('lain')}
               >
                 Pakai "Lainnya"
               </button>
             </div>
           ) : (
-            <div className="pvgrid">
+            <div className="pvg">
               {filteredProviders.map((p) => (
                 <button
                   key={p.id}
@@ -301,7 +301,7 @@ function CreateAccountForm({
           )}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
-            <button type="button" className="btn ghost sm" onClick={() => setStep(1)}>
+            <button type="button" className="btn ghost sm3" onClick={() => setStep(1)}>
               <Icon name="arrow-left" size="s" />
               Ganti jenis
             </button>
@@ -803,7 +803,7 @@ function EditAccountForm({
 
   return pickingProvider && category !== 'cash' ? (
           <div className="col" style={{ gap: 12 }}>
-            <div className="pvgrid">
+            <div className="pvg">
               {providersForCategory(category).map((p) => (
                 <button
                   key={p.id}
