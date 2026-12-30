@@ -193,7 +193,7 @@ describe('Onboarding, Shell Navigation & Core Flows (R1–R5)', () => {
       await page.locator('[data-testid="onb-household-name"]').fill('Rumah Pratama')
       await page.getByRole('button', { name: 'Buat ruang dan lanjut' }).click()
       await page.locator('#acc-name-account-1').fill('BCA Bersama')
-      await page.getByRole('button', { name: 'Lanjut menyusun budget' }).click()
+      await page.getByRole('button', { name: 'Lanjut atur tujuan' }).click()
       await page.getByRole('button', { name: 'Lanjut' }).click()
       await page.locator('[data-testid="onb-finish"]').click()
 

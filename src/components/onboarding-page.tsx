@@ -231,12 +231,12 @@ export function OnboardingPage() {
       const step2 = validateAccounts()
       if (step2) return step2
     }
-    if (target >= 3) {
-      const step3 = validateBudgetItems(false)
+    if (target >= 3 && !skipGoals) {
+      const step3 = validateGoals()
       if (step3) return step3
     }
-    if (target >= 4 && !skipGoals) {
-      const step4 = validateGoals()
+    if (target >= 4) {
+      const step4 = validateBudgetItems(false)
       if (step4) return step4
     }
     return null
@@ -322,8 +322,8 @@ export function OnboardingPage() {
     const message =
       validateForStep(1) ??
       validateAccounts() ??
-      validateBudgetItems(true) ??
-      (skipGoals ? null : validateGoals())
+      (skipGoals ? null : validateGoals()) ??
+      validateBudgetItems(true)
     if (message) {
       setError(message)
       return
@@ -513,11 +513,11 @@ export function OnboardingPage() {
     : null
 
   const stepHeaders: Record<StepNumber, { title: string; back: () => void }> = {
-    0: { title: 'Selamat datang', back: () => void navigate({ to: '/' }) },
-    1: { title: 'Buat ruang keluarga', back: () => setStep(0) },
-    2: { title: 'Rekening & saldo awal', back: () => setStep(1) },
-    3: { title: 'Susun budget', back: () => setStep(2) },
-    4: { title: 'Tujuan finansial', back: () => setStep(3) },
+    0: { title: 'Selamat datang', back: () => { setError(null); void navigate({ to: '/' }) } },
+    1: { title: 'Buat ruang keluarga', back: () => { setError(null); setStep(0) } },
+    2: { title: 'Rekening & saldo awal', back: () => { setError(null); setStep(1) } },
+    3: { title: 'Tujuan finansial', back: () => { setError(null); setStep(2) } },
+    4: { title: 'Susun budget', back: () => { setError(null); setStep(3) } },
   }
 
   return (
@@ -937,7 +937,7 @@ export function OnboardingPage() {
             </div>
           ) : null}
 
-          {step === 3 ? (
+          {step === 4 ? (
             <div className="col">
               <p className="lead">
                 Tambahkan pos budget awal (opsional). Cara mencatat dipilih per pos dan keduanya sama-sama sah.
@@ -990,7 +990,16 @@ export function OnboardingPage() {
                           onClick={() =>
                             setBudgetItems((current) =>
                               current.map((entry) =>
-                                entry.key === item.key ? { ...entry, kind: kind.value } : entry,
+                                entry.key === item.key
+                                  ? {
+                                      ...entry,
+                                      kind: kind.value,
+                                      goalKey:
+                                        kind.value === 'goal_deposit'
+                                          ? entry.goalKey || (goals[0]?.key ?? '')
+                                          : entry.goalKey,
+                                    }
+                                  : entry,
                               ),
                             )
                           }
@@ -1023,6 +1032,40 @@ export function OnboardingPage() {
                       />
                     </div>
                   </div>
+
+                  {item.kind === 'goal_deposit' ? (
+                    <div className="f">
+                      <label className="fl" htmlFor={`item-goal-${item.key}`}>
+                        Tujuan finansial
+                      </label>
+                      <div className="in">
+                        <select
+                          id={`item-goal-${item.key}`}
+                          className="grow"
+                          style={{ border: 0, background: 'none', outline: 'none' }}
+                          value={item.goalKey}
+                          onChange={(event) =>
+                            setBudgetItems((current) =>
+                              current.map((entry) =>
+                                entry.key === item.key ? { ...entry, goalKey: event.target.value } : entry,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="">
+                            {goals.length === 0
+                              ? 'Belum ada tujuan (buat di langkah sebelumnya)'
+                              : 'Pilih tujuan finansial'}
+                          </option>
+                          {goals.map((goal, goalIdx) => (
+                            <option key={goal.key} value={goal.key}>
+                              {goal.name.trim() || `Tujuan ${goalIdx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {item.kind !== 'goal_deposit' ? (
                     <div className="f" role="radiogroup" aria-label="Cara mencatat">
@@ -1139,7 +1182,7 @@ export function OnboardingPage() {
             </div>
           ) : null}
 
-          {step === 4 ? (
+          {step === 3 ? (
             <div className="col">
               <div style={{ width: 180, alignSelf: 'center' }}>
                 <Illustration name="jar" />
@@ -1291,7 +1334,7 @@ export function OnboardingPage() {
 
             {step === 2 ? (
               <button type="button" className="btn" onClick={() => goToStep(3)}>
-                Lanjut menyusun budget
+                Lanjut atur tujuan
               </button>
             ) : null}
 
