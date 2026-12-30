@@ -13,6 +13,7 @@ import { assertPeriodOpen, monthOfDate, resolveEventStatus } from '../../domain/
 import { assertItemAllowsDetailEvent } from '../../domain/summary'
 import { assertPocketAccountAllowsEvent } from '../../domain/pocket'
 import { conflictError, validationError } from '../../domain/errors'
+import { AppError } from '../../shared/errors'
 import { isEventKind, isEventStatus, isItemKind, isItemMode, isPeriodStatus } from '../../domain/types'
 import {
   recordDetailEventInputSchema,
@@ -102,6 +103,12 @@ export async function recordDetailEvent(
     throw validationError('Archived accounts cannot be used for new transactions', {
       accountId: account.id,
       status: account.status,
+    })
+  }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Rekening pribadi milik anggota lain tidak dapat digunakan untuk mencatat transaksi.', {
+      accountId: account.id,
+      ownerUserId: account.ownerUserId,
     })
   }
 

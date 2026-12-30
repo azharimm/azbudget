@@ -8,6 +8,7 @@ import { buildTransferEntries, assertEventShape } from '../../domain/ledger'
 import { assertPeriodOpen, isFutureDate, monthOfDate, resolveEventStatus } from '../../domain/period'
 import { isPeriodStatus } from '../../domain/types'
 import { conflictError, validationError } from '../../domain/errors'
+import { AppError } from '../../shared/errors'
 import { transferInputSchema, type TransferInput } from '../../shared/inputs'
 import { createDb, type Db } from '../db/client'
 import { getAccount, getBudgetPeriodByMonth } from '../db/queries'
@@ -70,6 +71,18 @@ export async function createTransfer(db: D1Database, rawInput: TransferInput): P
     throw validationError('Archived accounts cannot be used for transfers', {
       fromAccountStatus: fromAccount.status,
       toAccountStatus: toAccount.status,
+    })
+  }
+  if (fromAccount.ownerUserId !== null && fromAccount.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Rekening pribadi milik anggota lain tidak dapat digunakan untuk transfer.', {
+      accountId: fromAccount.id,
+      ownerUserId: fromAccount.ownerUserId,
+    })
+  }
+  if (toAccount.ownerUserId !== null && toAccount.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Rekening pribadi milik anggota lain tidak dapat menjadi tujuan transfer.', {
+      accountId: toAccount.id,
+      ownerUserId: toAccount.ownerUserId,
     })
   }
   if (input.fromAccountId === input.toAccountId) {

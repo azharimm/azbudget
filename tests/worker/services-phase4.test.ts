@@ -10,6 +10,7 @@ import {
   createLiabilitySnapshot,
   createManualAsset,
   createManualLiability,
+  createTransfer,
   getAccountsWorkspace,
   getGoalsWorkspace,
   getHouseholdSummary,
@@ -18,6 +19,7 @@ import {
   purchaseAsset,
   reconcileAccount,
   recordAssetValuation,
+  recordDetailEvent,
   releaseGoalAllocation,
   updateAccount,
   updateGoal,
@@ -184,6 +186,77 @@ describe('account management (FR-05, AC-15..AC-17)', () => {
       'FORBIDDEN',
     )
     expect(invalidOwner.message).toContain('dialihkan')
+
+    // Partner cannot preview/reconcile, transfer, or record events on someone else's personal account.
+    const personalA = await createAccount(ctx.db, {
+      ...op('create-personal-a'),
+      name: 'Mandiri Pribadi A',
+      type: 'bank',
+      ownerUserId: ctx.userAId,
+      openingBalance: 500_000,
+      openingDate: '2026-01-10',
+    })
+    const shared = await createAccount(ctx.db, {
+      ...op('create-shared'),
+      name: 'BCA Bersama',
+      type: 'bank',
+      ownerUserId: null,
+      openingBalance: 500_000,
+      openingDate: '2026-01-10',
+    })
+
+    await expectAppError(
+      previewAccountReconcile(
+        ctx.db,
+        ctx.householdId,
+        { accountId: personalA.accountId, actualBalance: 400_000 },
+        ctx.userBId,
+      ),
+      'FORBIDDEN',
+    )
+    await expectAppError(
+      reconcileAccount(ctx.db, {
+        ...op('partner-reconcile'),
+        actorUserId: ctx.userBId,
+        accountId: personalA.accountId,
+        actualBalance: 500_000,
+        occurredOn: '2026-01-15',
+      }),
+      'FORBIDDEN',
+    )
+    await expectAppError(
+      createTransfer(ctx.db, {
+        ...op('partner-transfer-from'),
+        actorUserId: ctx.userBId,
+        fromAccountId: personalA.accountId,
+        toAccountId: shared.accountId,
+        amount: 50_000,
+        occurredOn: '2026-01-15',
+      }),
+      'FORBIDDEN',
+    )
+    await expectAppError(
+      createTransfer(ctx.db, {
+        ...op('partner-transfer-to'),
+        actorUserId: ctx.userBId,
+        fromAccountId: shared.accountId,
+        toAccountId: personalA.accountId,
+        amount: 50_000,
+        occurredOn: '2026-01-15',
+      }),
+      'FORBIDDEN',
+    )
+    await expectAppError(
+      recordDetailEvent(ctx.db, {
+        ...op('partner-expense'),
+        actorUserId: ctx.userBId,
+        kind: 'expense',
+        accountId: personalA.accountId,
+        amount: 25_000,
+        occurredOn: '2026-01-15',
+      }),
+      'FORBIDDEN',
+    )
   })
 
   test('AC-15: preview shows difference; equal balance records a check without ledger events', async () => {

@@ -572,7 +572,7 @@ export function AccountDetailSheet({
           </div>
         </div>
 
-        {!isArchived ? (
+        {!isArchived && canManage ? (
           <div className="btns">
             <button
               type="button"
@@ -1014,6 +1014,7 @@ interface CheckBalanceSheetProps {
   open: boolean
   accounts: AccountView[]
   initialAccountId: string | null
+  meId?: string
   today: string
   onClose: () => void
   onReconciled: () => void
@@ -1025,6 +1026,7 @@ export function CheckBalanceSheet({
   open,
   accounts,
   initialAccountId,
+  meId,
   today,
   onClose,
   onReconciled,
@@ -1036,6 +1038,7 @@ export function CheckBalanceSheet({
           key={initialAccountId ?? 'default'}
           accounts={accounts}
           initialAccountId={initialAccountId}
+          meId={meId}
           today={today}
           onClose={onClose}
           onReconciled={onReconciled}
@@ -1048,14 +1051,18 @@ export function CheckBalanceSheet({
 function CheckBalanceForm({
   accounts,
   initialAccountId,
+  meId,
   today,
   onClose,
   onReconciled,
 }: Omit<CheckBalanceSheetProps, 'open'>) {
   const { show } = useToast()
   const activeAccounts = useMemo(
-    () => accounts.filter((a) => a.status === 'active'),
-    [accounts],
+    () =>
+      accounts.filter(
+        (a) => a.status === 'active' && (!meId || !a.ownerUserId || a.ownerUserId === meId),
+      ),
+    [accounts, meId],
   )
   const initialTarget =
     activeAccounts.find((a) => a.id === initialAccountId) ??

@@ -551,6 +551,7 @@ export function AccountsPage() {
         open={sheet?.kind === 'check-balance'}
         accounts={workspace.accounts}
         initialAccountId={sheet?.kind === 'check-balance' ? sheet.accountId : null}
+        meId={meId}
         today={workspace.today}
         onClose={() => setSheet(null)}
         onReconciled={refresh}

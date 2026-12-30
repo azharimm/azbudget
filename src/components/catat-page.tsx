@@ -4,6 +4,7 @@ import { AccountPickerSheet, type PickerAccount } from '@/components/catat/accou
 import { Icon } from '@/components/icon'
 import { Illustration } from '@/components/illustration'
 import { useSync } from '@/components/providers/sync-provider'
+import { useSession } from '@/components/providers/session-provider'
 import { useToast } from '@/components/providers/toast-provider'
 import { ProviderLogo } from '@/components/ui/provider-logo'
 import { apiFetch, ApiClientError, errorMessage } from '@/lib/api'
@@ -139,6 +140,7 @@ export function useCatatWorkspace() {
 export function CatatPage() {
   const navigate = useNavigate()
   const { show } = useToast()
+  const { me } = useSession()
   const { queueOperation, markOfflineFromNetworkError } = useSync()
   const { isOnline, outbox, workspace, historyEvents, loading, error, refresh, setLoading } =
     useCatatWorkspace()
@@ -209,13 +211,21 @@ export function CatatPage() {
     )
   }
 
+  const meId = me?.user?.id
   const activeAccounts = effectiveWorkspace.accounts.filter((account) => account.status === 'active')
-  if (activeAccounts.length === 0) {
+  const recordableAccounts = activeAccounts.filter(
+    (account) => !meId || account.ownerUserId === null || account.ownerUserId === meId,
+  )
+  if (recordableAccounts.length === 0) {
     return (
       <div className="state" data-testid="catat-page">
         <Illustration name="wallet" />
-        <h2>Belum ada rekening aktif</h2>
-        <p>Tambahkan minimal satu rekening dulu sebelum mencatat transaksi detail.</p>
+        <h2>{activeAccounts.length === 0 ? 'Belum ada rekening aktif' : 'Belum ada rekening yang dapat digunakan'}</h2>
+        <p>
+          {activeAccounts.length === 0
+            ? 'Tambahkan minimal satu rekening dulu sebelum mencatat transaksi detail.'
+            : 'Tambahkan rekening milikmu atau rekening bersama sebelum mencatat transaksi.'}
+        </p>
         <Link className="btn" to="/rekening">
           <Icon name="plus" />
           <span>Tambah rekening</span>
@@ -227,6 +237,7 @@ export function CatatPage() {
   return (
     <CatatFormBody
       workspace={effectiveWorkspace}
+      meId={meId}
       historyEvents={historyEvents}
       kind={kind}
       onKindChange={setKind}
@@ -245,6 +256,7 @@ export function CatatPage() {
 
 interface CatatFormBodyProps {
   workspace: BudgetWorkspace
+  meId?: string
   historyEvents: HistoryEventView[]
   kind: CatatKind
   onKindChange: (kind: CatatKind) => void
@@ -258,6 +270,7 @@ interface CatatFormBodyProps {
 
 function CatatFormBody({
   workspace,
+  meId,
   historyEvents,
   kind,
   onKindChange,
@@ -268,7 +281,11 @@ function CatatFormBody({
   onMarkOffline,
   onSuccess,
 }: CatatFormBodyProps) {
-  const activeAccounts = workspace.accounts.filter((account) => account.status === 'active')
+  const activeAccounts = workspace.accounts.filter(
+    (account) =>
+      account.status === 'active' &&
+      (!meId || account.ownerUserId === null || account.ownerUserId === meId),
+  )
   const regularAccounts = activeAccounts.filter((account) => !account.isDedicatedPocket)
   const detailItems = workspace.items.filter(
     (item) => item.kind !== 'goal_deposit' && item.mode === 'detail',
@@ -318,8 +335,14 @@ function CatatFormBody({
   const [formError, setFormError] = useState<string | null>(null)
   const [pickerTarget, setPickerTarget] = useState<'account' | 'toAccount' | null>(null)
 
-  const selectedAccount = activeAccounts.find((account) => account.id === accountId) ?? null
-  const selectedToAccount = activeAccounts.find((account) => account.id === toAccountId) ?? null
+  const effectiveAccountId = activeAccounts.some((account) => account.id === accountId)
+    ? accountId
+    : defaultRegularAccountId
+  const effectiveToAccountId = activeAccounts.some((account) => account.id === toAccountId)
+    ? toAccountId
+    : defaultSecondAccountId
+  const selectedAccount = activeAccounts.find((account) => account.id === effectiveAccountId) ?? null
+  const selectedToAccount = activeAccounts.find((account) => account.id === effectiveToAccountId) ?? null
   const selectedItem = detailItems.find((item) => item.id === budgetItemId) ?? null
 
   const parsedAmount = parseRupiah(amountInput)
@@ -804,11 +827,11 @@ function CatatFormBody({
         open={pickerTarget === 'account'}
         title={kind === 'transfer' ? 'Pilih rekening asal' : 'Pilih rekening'}
         accounts={pickerAccounts}
-        selectedId={accountId}
+        selectedId={effectiveAccountId}
         disallowDedicatedPocket={kind !== 'transfer'}
         onSelect={(id) => {
           setAccountId(id)
-          if (kind === 'transfer' && id === toAccountId) {
+          if (kind === 'transfer' && id === effectiveToAccountId) {
             const other = activeAccounts.find((a) => a.id !== id)
             if (other) setToAccountId(other.id)
           }
@@ -820,8 +843,8 @@ function CatatFormBody({
         open={pickerTarget === 'toAccount'}
         title="Pilih rekening tujuan"
         accounts={pickerAccounts}
-        selectedId={toAccountId}
-        excludeAccountId={accountId}
+        selectedId={effectiveToAccountId}
+        excludeAccountId={effectiveAccountId}
         disallowDedicatedPocket={false}
         onSelect={(id) => setToAccountId(id)}
         onClose={() => setPickerTarget(null)}

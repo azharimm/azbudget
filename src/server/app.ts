@@ -885,10 +885,15 @@ app.post('/api/accounts/:id/reconcile/preview', requireAuth, async (c) => {
     body !== null && typeof body === 'object' && !Array.isArray(body)
       ? (body as Record<string, unknown>)
       : {}
-  const result = await previewAccountReconcile(c.env.DB, membership.household.id, {
-    ...raw,
-    accountId: c.req.param('id'),
-  })
+  const result = await previewAccountReconcile(
+    c.env.DB,
+    membership.household.id,
+    {
+      ...raw,
+      accountId: c.req.param('id'),
+    },
+    auth.user.id,
+  )
   return c.json(result)
 })
 

@@ -264,6 +264,12 @@ export async function updateAccount(
   if (!account) {
     throw validationError('Rekening tidak ditemukan di ruang keluarga ini', { accountId })
   }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat memeriksa saldo rekening pribadi.', {
+      accountId,
+      ownerUserId: account.ownerUserId,
+    })
+  }
   if (account.status !== 'active') {
     throw validationError('Rekening yang sudah diarsipkan tidak dapat diubah', {
       accountId,
@@ -448,12 +454,19 @@ export async function previewAccountReconcile(
   db: D1Database,
   householdId: string,
   rawInput: unknown,
+  actorUserId?: string,
 ): Promise<AccountReconcilePreview> {
   const input = parseInput(accountReconcilePreviewSchema, rawInput, 'account reconciliation preview')
   const drizzleDb: Db = createDb(db)
   const account = await getAccount(drizzleDb, householdId, input.accountId)
   if (!account) {
     throw validationError('Rekening tidak ditemukan di ruang keluarga ini', { accountId: input.accountId })
+  }
+  if (actorUserId && account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat memeriksa saldo rekening pribadi.', {
+      accountId: account.id,
+      ownerUserId: account.ownerUserId,
+    })
   }
   const difference = input.actualBalance - account.cachedBalance
   return {
@@ -594,6 +607,12 @@ export async function reconcileAccount(
   const account = await getAccount(drizzleDb, householdId, accountId)
   if (!account) {
     throw validationError('Rekening tidak ditemukan di ruang keluarga ini', { accountId })
+  }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat memeriksa saldo rekening pribadi.', {
+      accountId,
+      ownerUserId: account.ownerUserId,
+    })
   }
   if (account.status !== 'active') {
     throw validationError('Rekening yang sudah diarsipkan tidak dapat diperiksa', {
@@ -990,6 +1009,12 @@ export async function archiveAccount(
   const account = await getAccount(drizzleDb, householdId, accountId)
   if (!account) {
     throw validationError('Rekening tidak ditemukan di ruang keluarga ini', { accountId })
+  }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat memeriksa saldo rekening pribadi.', {
+      accountId,
+      ownerUserId: account.ownerUserId,
+    })
   }
   if (account.status !== 'active') {
     throw validationError('Rekening sudah diarsipkan', { accountId, status: account.status })
