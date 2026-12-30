@@ -115,7 +115,7 @@ export function CreateAccountSheet({
 
 function CreateAccountForm({
   today,
-  members,
+  members: _members,
   meId,
   step,
   setStep,
@@ -391,17 +391,16 @@ function CreateAccountForm({
           <div className="f">
             <span className="fl">Pemilik</span>
             <div className="seg2">
-              {members.map((m) => (
+              {meId ? (
                 <button
-                  key={m.userId}
                   type="button"
-                  className={cx(ownerUserId === m.userId && 'on')}
-                  aria-pressed={ownerUserId === m.userId}
-                  onClick={() => setOwnerUserId(m.userId)}
+                  className={cx(ownerUserId === meId && 'on')}
+                  aria-pressed={ownerUserId === meId}
+                  onClick={() => setOwnerUserId(meId)}
                 >
-                  {m.userId === meId ? `${m.name}` : m.name}
+                  Milik saya
                 </button>
-              ))}
+              ) : null}
               <button
                 type="button"
                 className={cx(ownerUserId === null && 'on')}
@@ -411,7 +410,11 @@ function CreateAccountForm({
                 Bersama
               </button>
             </div>
-            <p className="xs muted">Tetap terlihat oleh kedua anggota.</p>
+            <p className="xs muted">
+              {ownerUserId !== null
+                ? 'Terlihat oleh berdua. Hanya kamu yang dapat mengubah detail atau mengarsipkan rekening ini.'
+                : 'Terlihat dan dapat dikelola oleh kedua anggota.'}
+            </p>
           </div>
 
           <div className="f">
@@ -519,6 +522,7 @@ export function AccountDetailSheet({
       ? 'Tunai'
       : `${CATEGORY_LABEL[account.type]} · ${providerLabel}`
   const isArchived = account.status === 'archived'
+  const canManage = !account.ownerUserId || account.ownerUserId === meId
 
   return (
     <BottomSheet
@@ -657,38 +661,44 @@ export function AccountDetailSheet({
             <Icon name="chevron-right" size="s" className="chev" />
           </Link>
           {!isArchived ? (
-            <>
-              <button
-                type="button"
-                className="row"
-                style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
-                onClick={() => onEdit(account)}
-              >
-                <span className="tile">
-                  <Icon name="pencil" />
-                </span>
-                <span className="grow">
-                  <span className="rt">Ubah detail rekening</span>
-                  <span className="rs">Nama, jenis, penyedia, atau pemilik</span>
-                </span>
-                <Icon name="chevron-right" size="s" className="chev" />
-              </button>
-              <button
-                type="button"
-                className="row"
-                style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
-                onClick={() => onArchive(account)}
-              >
-                <span className="tile">
-                  <Icon name="archive" />
-                </span>
-                <span className="grow">
-                  <span className="rt">Arsipkan rekening</span>
-                  <span className="rs">Sembunyikan dari daftar aktif</span>
-                </span>
-                <Icon name="chevron-right" size="s" className="chev" />
-              </button>
-            </>
+            canManage ? (
+              <>
+                <button
+                  type="button"
+                  className="row"
+                  style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => onEdit(account)}
+                >
+                  <span className="tile">
+                    <Icon name="pencil" />
+                  </span>
+                  <span className="grow">
+                    <span className="rt">Ubah detail rekening</span>
+                    <span className="rs">Nama, jenis, penyedia, atau pemilik</span>
+                  </span>
+                  <Icon name="chevron-right" size="s" className="chev" />
+                </button>
+                <button
+                  type="button"
+                  className="row"
+                  style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+                  onClick={() => onArchive(account)}
+                >
+                  <span className="tile">
+                    <Icon name="archive" />
+                  </span>
+                  <span className="grow">
+                    <span className="rt">Arsipkan rekening</span>
+                    <span className="rs">Sembunyikan dari daftar aktif</span>
+                  </span>
+                  <Icon name="chevron-right" size="s" className="chev" />
+                </button>
+              </>
+            ) : (
+              <p className="xs muted" style={{ padding: '4px 2px' }}>
+                Rekening pribadi milik {account.ownerName}. Hanya pemilik yang dapat mengubah detail atau mengarsipkannya.
+              </p>
+            )
           ) : null}
           <button
             type="button"
@@ -718,6 +728,7 @@ export function AccountDetailSheet({
 interface EditAccountSheetProps {
   account: AccountView | null
   members: MemberSummary[]
+  meId?: string
   onClose: () => void
   onUpdated: () => void
   onOpenCheck: (account: AccountView) => void
@@ -726,6 +737,7 @@ interface EditAccountSheetProps {
 export function EditAccountSheet({
   account,
   members,
+  meId,
   onClose,
   onUpdated,
   onOpenCheck,
@@ -742,6 +754,7 @@ export function EditAccountSheet({
           key={`${account.id}:${account.revision}`}
           account={account}
           members={members}
+          meId={meId}
           onClose={onClose}
           onUpdated={onUpdated}
           onOpenCheck={onOpenCheck}
@@ -753,7 +766,7 @@ export function EditAccountSheet({
 
 function EditAccountForm({
   account,
-  members,
+  meId,
   onClose,
   onUpdated,
   onOpenCheck,
@@ -918,17 +931,16 @@ function EditAccountForm({
             <div className="f">
               <span className="fl">Pemilik</span>
               <div className="seg2">
-                {members.map((m) => (
+                {meId ? (
                   <button
-                    key={m.userId}
                     type="button"
-                    className={cx(ownerUserId === m.userId && 'on')}
-                    aria-pressed={ownerUserId === m.userId}
-                    onClick={() => setOwnerUserId(m.userId)}
+                    className={cx(ownerUserId === meId && 'on')}
+                    aria-pressed={ownerUserId === meId}
+                    onClick={() => setOwnerUserId(meId)}
                   >
-                    {m.name}
+                    Milik saya
                   </button>
-                ))}
+                ) : null}
                 <button
                   type="button"
                   className={cx(ownerUserId === null && 'on')}
@@ -938,7 +950,11 @@ function EditAccountForm({
                   Bersama
                 </button>
               </div>
-              <p className="xs muted">Tetap terlihat oleh kedua anggota.</p>
+              <p className="xs muted">
+                {ownerUserId !== null
+                  ? 'Terlihat oleh berdua. Hanya kamu yang dapat mengubah detail atau mengarsipkan rekening ini.'
+                  : 'Terlihat dan dapat dikelola oleh kedua anggota.'}
+              </p>
             </div>
 
             <div className="f">

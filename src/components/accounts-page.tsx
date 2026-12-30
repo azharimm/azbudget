@@ -541,6 +541,7 @@ export function AccountsPage() {
       <EditAccountSheet
         account={sheet?.kind === 'edit-account' ? sheet.account : null}
         members={workspace.members}
+        meId={meId}
         onClose={() => setSheet(null)}
         onUpdated={refresh}
         onOpenCheck={(account) => setSheet({ kind: 'check-balance', accountId: account.id })}

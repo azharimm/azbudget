@@ -92,17 +92,51 @@ async function seedAccount(balance = SEED_BALANCE, name = 'Bank Bersama') {
 describe('account management (FR-05, AC-15..AC-17)', () => {
   test('creates, edits and lists an account with owner validation and revision guard', async () => {
     ctx = await createTestContext()
+    // Cannot create a personal account on behalf of the partner.
+    await expectAppError(
+      createAccount(ctx.db, {
+        ...op('create-partner'),
+        name: 'Dompet Pasangan',
+        type: 'ewallet',
+        ownerUserId: ctx.userBId,
+        openingBalance: 100_000,
+        openingDate: '2026-01-10',
+      }),
+      'FORBIDDEN',
+    )
+
     const created = await createAccount(ctx.db, {
       ...op('create'),
       name: 'Dompet Digital',
       type: 'ewallet',
-      ownerUserId: ctx.userBId,
+      ownerUserId: ctx.userAId,
       openingBalance: 250_000,
       openingDate: '2026-01-10',
     })
     expect(created.revision).toBe(1)
     expect(created.cachedBalance).toBe(250_000)
-    expect(created.ownerUserId).toBe(ctx.userBId)
+    expect(created.ownerUserId).toBe(ctx.userAId)
+
+    // Partner cannot edit or archive someone else's personal account.
+    await expectAppError(
+      updateAccount(ctx.db, {
+        ...op('partner-edit'),
+        actorUserId: ctx.userBId,
+        accountId: created.accountId,
+        baseRevision: 1,
+        name: 'Diubah Pasangan',
+      }),
+      'FORBIDDEN',
+    )
+    await expectAppError(
+      archiveAccount(ctx.db, {
+        ...op('partner-archive'),
+        actorUserId: ctx.userBId,
+        accountId: created.accountId,
+        baseRevision: 1,
+      }),
+      'FORBIDDEN',
+    )
 
     // Idempotent replay returns the same result.
     const replay = await createAccount(ctx.db, {
@@ -110,7 +144,7 @@ describe('account management (FR-05, AC-15..AC-17)', () => {
       operationId: created.operationId,
       name: 'Dompet Digital',
       type: 'ewallet',
-      ownerUserId: ctx.userBId,
+      ownerUserId: ctx.userAId,
       openingBalance: 250_000,
       openingDate: '2026-01-10',
     })
@@ -147,9 +181,9 @@ describe('account management (FR-05, AC-15..AC-17)', () => {
         baseRevision: 2,
         ownerUserId: '00000000-0000-4000-8000-000000000999',
       }),
-      'VALIDATION_ERROR',
+      'FORBIDDEN',
     )
-    expect(invalidOwner.message).toContain('anggota aktif')
+    expect(invalidOwner.message).toContain('dialihkan')
   })
 
   test('AC-15: preview shows difference; equal balance records a check without ledger events', async () => {

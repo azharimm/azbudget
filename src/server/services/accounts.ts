@@ -129,6 +129,15 @@ export async function createAccount(
   const replay = await replaySyncOperation<AccountMutationResult>(drizzleDb, householdId, operationId)
   if (replay) return replay
 
+  if (
+    input.ownerUserId !== undefined &&
+    input.ownerUserId !== null &&
+    input.ownerUserId !== actorUserId
+  ) {
+    throw new AppError('FORBIDDEN', 'Rekening pribadi hanya dapat dibuat untuk dirimu sendiri.', {
+      ownerUserId: input.ownerUserId,
+    })
+  }
   const ownerUserId = await requireActiveOwner(db, householdId, input.ownerUserId)
   const providerId = input.type === 'cash' ? null : (input.providerId ?? null)
   const providerName = input.type === 'cash' ? null : (input.providerName ?? null)
@@ -264,6 +273,22 @@ export async function updateAccount(
   if (account.revision !== baseRevision) {
     throw conflictError('Rekening sudah berubah di perangkat lain', {
       server: accountState(account),
+    })
+  }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat mengubah detail rekening pribadi.', {
+      accountId,
+      ownerUserId: account.ownerUserId,
+    })
+  }
+  if (
+    input.ownerUserId !== undefined &&
+    input.ownerUserId !== null &&
+    input.ownerUserId !== actorUserId
+  ) {
+    throw new AppError('FORBIDDEN', 'Kepemilikan rekening pribadi tidak dapat dialihkan ke anggota lain.', {
+      accountId,
+      ownerUserId: input.ownerUserId,
     })
   }
 
@@ -972,6 +997,12 @@ export async function archiveAccount(
   if (account.revision !== baseRevision) {
     throw conflictError('Rekening sudah berubah di perangkat lain', {
       server: accountState(account),
+    })
+  }
+  if (account.ownerUserId !== null && account.ownerUserId !== actorUserId) {
+    throw new AppError('FORBIDDEN', 'Hanya pemilik rekening yang dapat mengarsipkan rekening pribadi.', {
+      accountId,
+      ownerUserId: account.ownerUserId,
     })
   }
 
